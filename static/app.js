@@ -75,7 +75,93 @@ function priorityPill(level) {
 }
 
 // =========================================================================
-// STRICT VALIDATORS (NO NUMBERS IN NAMES + CONDITIONAL STUDENT ID)
+// IN-SYSTEM ADMIN / STAFF LOGIN MODAL
+// =========================================================================
+function openStaffLoginModal() {
+  const modal = document.getElementById("staff-login-modal");
+  const errBox = document.getElementById("staff-login-error");
+  if (errBox) {
+    errBox.textContent = "";
+    errBox.classList.add("hidden");
+  }
+  if (modal) {
+    modal.classList.remove("hidden");
+    modal.style.display = "flex";
+  }
+}
+
+function closeStaffLoginModal() {
+  const modal = document.getElementById("staff-login-modal");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.style.display = "none";
+  }
+}
+
+const openStaffBtn = document.getElementById("open-staff-login-btn");
+if (openStaffBtn) openStaffBtn.addEventListener("click", openStaffLoginModal);
+
+const closeStaffBtn = document.getElementById("close-staff-login-btn");
+if (closeStaffBtn) closeStaffBtn.addEventListener("click", closeStaffLoginModal);
+
+const toggleStaffCodeBtn = document.getElementById("toggle-staff-code-btn");
+const staffAccessCodeInput = document.getElementById("staff-access-code");
+if (toggleStaffCodeBtn && staffAccessCodeInput) {
+  toggleStaffCodeBtn.addEventListener("click", () => {
+    const isHidden = staffAccessCodeInput.type === "password";
+    staffAccessCodeInput.type = isHidden ? "text" : "password";
+    toggleStaffCodeBtn.textContent = isHidden ? "Hide" : "Show";
+  });
+}
+
+const staffLoginForm = document.getElementById("staff-login-form");
+if (staffLoginForm) {
+  staffLoginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById("staff-login-error");
+    const accessCode = document.getElementById("staff-access-code")?.value.trim() || "";
+    const email = document.getElementById("staff-login-email")?.value.trim() || "";
+    const password = document.getElementById("staff-login-password")?.value || "";
+
+    if (errBox) {
+      errBox.textContent = "";
+      errBox.classList.add("hidden");
+    }
+
+    if (!accessCode && (!email || !password)) {
+      if (errBox) {
+        errBox.textContent = "Please enter an access code OR staff email and password.";
+        errBox.classList.remove("hidden");
+      }
+      return;
+    }
+
+    try {
+      const res = await fetch("/auth/staff-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access_code: accessCode, email, password }),
+      });
+      const data = await safeJson(res);
+      if (!res.ok) {
+        if (errBox) {
+          errBox.textContent = data.error || "Staff login failed.";
+          errBox.classList.remove("hidden");
+        }
+        return;
+      }
+      navigateWithFade(data.redirect || "/");
+    } catch {
+      if (errBox) {
+        errBox.textContent = "Network error while signing in.";
+        errBox.classList.remove("hidden");
+      }
+    }
+  });
+}
+
+// =========================================================================
+// STRICT VALIDATORS (NO NUMBERS IN NAMES + OPTIONAL STUDENT ID)
 // =========================================================================
 function setFieldError(inputId, errId, msg) {
   const input = document.getElementById(inputId);
@@ -100,9 +186,9 @@ function validateHumanName(val, label = "Name") {
   return "";
 }
 
-function validateStudentId(val, isRequired = true) {
+function validateStudentId(val, isRequired = false) {
   const s = String(val || "").trim();
-  if (!s) return isRequired ? "Student ID is required for continuing/old students." : "";
+  if (!s) return isRequired ? "Student ID is required." : "";
   if (s.length < 4 || s.length > 20) return "Student ID must be 4–20 characters (e.g., 2025-00410).";
   if (!/^[A-Za-z0-9-]+$/.test(s)) return "Only letters, numbers, and hyphens (-) are allowed.";
   if ((s.match(/\d/g) || []).length < 4) return "Student ID must include at least 4 digits (e.g., 2025-00410).";
@@ -121,24 +207,14 @@ function validateEmail(val) {
 }
 
 function isStudentIdRequired() {
-  const typeEl = document.getElementById("cmdi_student_type");
-  if (!typeEl) return true;
-  return typeEl.value !== "New/Freshman" && typeEl.value !== "Transferee";
+  return false;
 }
 
 function updateStudentIdRequirement() {
   const label = document.getElementById("student_id_label");
   const input = document.getElementById("student_id");
-  const req = isStudentIdRequired();
-  if (label) {
-    label.textContent = req
-      ? "Student ID * (Required for Old/Continuing)"
-      : "Student ID (Optional — New/Transferee)";
-  }
-  if (input) {
-    input.placeholder = req ? "e.g., 2025-00410" : "Optional (Leave blank if none yet)";
-    if (!req) setFieldError("student_id", "err-student_id", "");
-  }
+  if (label) label.textContent = "Student ID (Optional)";
+  if (input) input.placeholder = "Optional (e.g., 2025-00410)";
 }
 
 function toggleConcernBox() {
@@ -416,6 +492,9 @@ document.addEventListener("click", (e) => {
   if (e.target.id === "close-check-info-btn" || e.target.id === "check-info-modal") {
     closeCheckInfoModal();
   }
+  if (e.target.id === "staff-login-modal") {
+    closeStaffLoginModal();
+  }
 });
 
 // =========================================================================
@@ -518,10 +597,6 @@ async function loadState() {
 
   try {
     const res = await fetch(`/api/state?${params.toString()}`);
-    if (res.status === 401) {
-      navigateWithFade("/login");
-      return;
-    }
     if (!res.ok) return;
 
     const data = await safeJson(res);
@@ -562,7 +637,7 @@ function renderMonitor(data) {
             (r) => `
       <div class="serving-item">
         <div class="serving-q">${escapeHtml(r.queue_number)}</div>
-        <strong>${escapeHtml(r.student_name)} (${escapeHtml(r.student_id)})</strong>
+        <strong>${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</strong>
         <span>${escapeHtml(r.transaction_type)}</span>
         <div class="btn-group">
           ${r.window_name ? `<span class="pill pill-green">${escapeHtml(r.window_name)}</span>` : ""}
@@ -993,7 +1068,6 @@ if (reqForm) {
     e.preventDefault();
     const studentType = document.getElementById("cmdi_student_type")?.value || "Continuing";
     const rawSid = document.getElementById("student_id").value.trim().toUpperCase();
-    const sidReq = isStudentIdRequired();
     const studentName = document.getElementById("student_name").value.trim();
     const txType = document.getElementById("transaction_type").value;
     const priorityLevel = Number(document.getElementById("priority_level").value);
@@ -1001,7 +1075,7 @@ if (reqForm) {
     const extraNotes = document.getElementById("notes").value.trim();
     const submitBtn = document.getElementById("submit-request-btn");
 
-    const okSid = setFieldError("student_id", "err-student_id", validateStudentId(rawSid, sidReq));
+    const okSid = setFieldError("student_id", "err-student_id", validateStudentId(rawSid, false));
     const okName = setFieldError("student_name", "err-student_name", validateHumanName(studentName, "Full Name"));
     let okNotes = true;
     if (concernVal !== "None" && extraNotes.length < 5) {
@@ -1013,7 +1087,7 @@ if (reqForm) {
       return;
     }
 
-    const finalStudentId = rawSid || (studentType === "Transferee" ? "TRANSFEREE" : "NEW-APPLICANT");
+    const finalStudentId = rawSid || "N/A";
     let finalNotes = extraNotes;
     let programCodeForTicket = "REG";
     let uploadedPhotoUrl = "";
@@ -1143,7 +1217,7 @@ if (reqForm) {
           <div><span class="ticket-verify-code">${escapeHtml(verifyCode)}</span></div>
           <div class="ticket-barcode">${buildBarcodeSvg(verifyCode)}</div>
           <div class="ticket-details">
-            <div><strong>Student:</strong> ${escapeHtml(r.student_name)} (${escapeHtml(r.student_id)})</div>
+            <div><strong>Student:</strong> ${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</div>
             <div><strong>Service:</strong> ${escapeHtml(r.transaction_type)}</div>
             ${parsed.course ? `<div><strong>Course / Level:</strong> ${escapeHtml(parsed.course)} (${escapeHtml(parsed.yearLevel)})</div>` : ""}
             ${parsed.campus ? `<div><strong>Campus:</strong> ${escapeHtml(parsed.campus)}</div>` : ""}
@@ -1184,7 +1258,7 @@ async function runKioskLookup() {
   if (!input || !box) return;
   const q = input.value.trim();
   if (!q) {
-    box.innerHTML = `<span class="text-red">Enter a Queue Number or Student ID.</span>`;
+    box.innerHTML = `<span class="text-red">Enter a Queue Number, Reference #, or Student ID.</span>`;
     return;
   }
   try {
@@ -1401,7 +1475,7 @@ async function loadAdminUsers() {
   if (!tbody) return;
   try {
     const res = await fetch("/api/admin/users");
-    if (res.status === 401) { navigateWithFade("/login"); return; }
+    if (res.status === 401) return;
     const data = await safeJson(res);
     if (!res.ok) { showToast(data.error || "Unable to load users.", true); return; }
 
@@ -1464,8 +1538,8 @@ if (adminCreateForm) {
     if (nameErr) { showToast(nameErr, true); return; }
     const emailErr = validateEmail(email);
     if (emailErr) { showToast(emailErr, true); return; }
-    if (role === "student" || sid) {
-      const sidErr = validateStudentId(sid, role === "student");
+    if (sid) {
+      const sidErr = validateStudentId(sid, false);
       if (sidErr) { showToast(sidErr, true); return; }
     }
     if (password.length < 6) { showToast("Password must be at least 6 characters.", true); return; }

@@ -35,21 +35,20 @@
     </div>
 
     <div class="card auth-card">
-      <div class="auth-tabs">
-        <button type="button" class="auth-tab-btn active" data-auth-tab="student">Student</button>
-        <button type="button" class="auth-tab-btn" data-auth-tab="admin">Admin</button>
-        <button type="button" class="auth-tab-btn" data-auth-tab="signup">Sign Up</button>
+      <div class="auth-tabs" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+        <button type="button" class="auth-tab-btn active" data-auth-tab="signin" style="width: 100%; text-align: center;">Sign In</button>
+        <button type="button" class="auth-tab-btn" data-auth-tab="signup" style="width: 100%; text-align: center;">Sign Up</button>
       </div>
 
       <div id="auth-error" class="auth-alert {% if not error %}hidden{% endif %}">
         {{ error }}
       </div>
 
-      <!-- 1. STUDENT SIGN IN -->
-      <div id="student-panel" class="form-stack auth-panel active">
+      <!-- 1. SIGN IN -->
+      <div id="signin-panel" class="form-stack auth-panel active">
         <form id="student-signin-form" class="form-stack" novalidate>
           <div class="form-group">
-            <label for="signin-email">Student Email Address *</label>
+            <label for="signin-email">Email Address *</label>
             <input type="email" id="signin-email" placeholder="e.g., juan@student.edu" required />
             <small class="field-error" id="err-signin-email"></small>
           </div>
@@ -60,7 +59,7 @@
             <small class="field-error" id="err-signin-password"></small>
           </div>
 
-          <button type="submit" class="btn btn-primary btn-lg">Sign In as Student</button>
+          <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">Sign In</button>
         </form>
 
         <div class="auth-divider"><span>OR</span></div>
@@ -76,51 +75,10 @@
         </a>
       </div>
 
-      <!-- 2. ADMIN / STAFF PORTAL -->
-      <div id="admin-panel" class="form-stack auth-panel">
-        <div class="demo-account-box">
-          <strong>Admin &amp; Registrar Portal</strong><br />
-          Enter your access code (<code>admin@123</code> or <code>registrar@123</code>)
-        </div>
-
-        <form id="admin-code-form" class="form-stack" novalidate>
-          <div class="form-group">
-            <label for="admin-access-code">Admin / Staff Access Code *</label>
-            <div class="inline-form" style="margin-top: 0;">
-              <input type="password" id="admin-access-code" placeholder="Enter access code (e.g., admin@123)" required />
-              <button type="button" id="toggle-code-btn" class="btn btn-secondary">Show</button>
-            </div>
-            <small class="field-error" id="err-admin-code"></small>
-          </div>
-
-          <button type="submit" class="btn btn-primary btn-lg">Access Admin / Staff Portal</button>
-        </form>
-
-        <div class="auth-divider"><span>OR CUSTOM STAFF ACCOUNT</span></div>
-
-        <button type="button" id="toggle-staff-email-btn" class="btn btn-outline">
-          Sign in with Staff Email &amp; Password
-        </button>
-
-        <form id="staff-email-form" class="form-stack hidden" novalidate>
-          <div class="form-group">
-            <label for="staff-email">Staff / Admin Email *</label>
-            <input type="email" id="staff-email" placeholder="e.g., staff@enrollease.edu" required />
-            <small class="field-error" id="err-staff-email"></small>
-          </div>
-          <div class="form-group">
-            <label for="staff-password">Password *</label>
-            <input type="password" id="staff-password" placeholder="Enter password" required />
-            <small class="field-error" id="err-staff-password"></small>
-          </div>
-          <button type="submit" class="btn btn-primary">Sign In with Staff Email</button>
-        </form>
-      </div>
-
-      <!-- 3. STUDENT SIGN UP (WITH STRICT VALIDATION) -->
+      <!-- 2. SIGN UP (STUDENT ID IS OPTIONAL) -->
       <form id="signup-form" class="form-stack auth-panel" novalidate>
         <div class="demo-account-box">
-          For <strong>Students</strong> only. Name must not contain numbers; Student ID must include digits.
+          Create a student account to auto-fill your details and track your queue faster. <strong>Student ID is optional.</strong>
         </div>
 
         <div class="form-group">
@@ -130,15 +88,15 @@
         </div>
 
         <div class="form-group">
-          <label for="signup-student-id">Student ID * (e.g., 2025-00410)</label>
-          <input type="text" id="signup-student-id" placeholder="e.g., 2025-00410" required />
-          <small class="field-error" id="err-signup-student-id"></small>
-        </div>
-
-        <div class="form-group">
           <label for="signup-email">Email Address *</label>
           <input type="email" id="signup-email" placeholder="e.g., jose@student.edu" required />
           <small class="field-error" id="err-signup-email"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="signup-student-id">Student ID (Optional)</label>
+          <input type="text" id="signup-student-id" placeholder="Optional (e.g., 2025-00410)" />
+          <small class="field-error" id="err-signup-student-id"></small>
         </div>
 
         <div class="form-group">
@@ -160,8 +118,14 @@
           </span>
         </label>
 
-        <button type="submit" class="btn btn-primary btn-lg">Create Student Account</button>
+        <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">Create Account</button>
       </form>
+
+      <!-- GUEST ENROLLMENT OPTION -->
+      <div class="auth-divider" style="margin-top: 14px;"><span>OR</span></div>
+      <a href="/guest" class="btn btn-outline" style="width: 100%; text-align: center;">
+        Continue Without Signing In (Enroll Now)
+      </a>
 
       <p class="auth-privacy-note">
         By continuing, you acknowledge our <a href="/privacy">Privacy Policy</a> and <a href="/about">System Scope</a>.
@@ -169,11 +133,11 @@
     </div>
 
     <div class="auth-footer">
+      <a href="/guest">Enrollment Kiosk</a>
+      <span>•</span>
       <a href="/about">About EnrollEase</a>
       <span>•</span>
       <a href="/privacy">Privacy Policy</a>
-      <span>•</span>
-      <span>AY 2026–2027</span>
     </div>
   </div>
 
@@ -188,7 +152,6 @@
       setTimeout(() => { window.location.href = url; }, 280);
     }
 
-    // Click Ripple Animation on Buttons & Tabs
     document.addEventListener("pointerdown", (e) => {
       const target = e.target.closest(".btn, .auth-tab-btn, .google-btn");
       if (!target || target.disabled) return;
@@ -222,14 +185,13 @@
       errorBox.classList.add("hidden");
     }
 
-    // Strict Field Validation Helpers
     function setFieldError(inputId, errId, msg) {
       const input = document.getElementById(inputId);
       const errEl = document.getElementById(errId);
       if (input) {
         input.classList.remove("input-invalid");
         if (msg) {
-          void input.offsetWidth; // trigger shake replay
+          void input.offsetWidth;
           input.classList.add("input-invalid");
         }
       }
@@ -248,6 +210,7 @@
 
     function isValidStudentId(val) {
       const s = val.trim();
+      if (!s) return "";
       if (s.length < 4 || s.length > 20) return "Student ID must be 4–20 characters (e.g., 2025-00410).";
       if (!/^[A-Za-z0-9-]+$/.test(s)) return "Only letters, numbers, and hyphens (-) are allowed.";
       if ((s.match(/\d/g) || []).length < 4) return "Student ID must contain at least 4 digits (e.g., 2025-00410).";
@@ -260,13 +223,9 @@
       return "";
     }
 
-    // Live error clearing on input
     [
       ["signin-email", "err-signin-email"],
       ["signin-password", "err-signin-password"],
-      ["admin-access-code", "err-admin-code"],
-      ["staff-email", "err-staff-email"],
-      ["staff-password", "err-staff-password"],
       ["signup-name", "err-signup-name"],
       ["signup-student-id", "err-signup-student-id"],
       ["signup-email", "err-signup-email"],
@@ -277,8 +236,7 @@
       if (el) el.addEventListener("input", () => setFieldError(inId, erId, ""));
     });
 
-    // 3-Tab Switcher
-    const TAB_PANEL_MAP = { student: "student-panel", admin: "admin-panel", signup: "signup-form" };
+    const TAB_PANEL_MAP = { signin: "signin-panel", signup: "signup-form" };
     let authTabTimer = null;
     document.querySelectorAll(".auth-tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -307,23 +265,16 @@
       });
     });
 
-    const toggleCodeBtn = document.getElementById("toggle-code-btn");
-    const accessCodeInput = document.getElementById("admin-access-code");
-    if (toggleCodeBtn && accessCodeInput) {
-      toggleCodeBtn.addEventListener("click", () => {
-        const isHidden = accessCodeInput.type === "password";
-        accessCodeInput.type = isHidden ? "text" : "password";
-        toggleCodeBtn.textContent = isHidden ? "Hide" : "Show";
-      });
-    }
+    document.getElementById("student-signin-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAuthError();
+      const email = document.getElementById("signin-email").value.trim().toLowerCase();
+      const password = document.getElementById("signin-password").value;
 
-    const toggleStaffEmailBtn = document.getElementById("toggle-staff-email-btn");
-    const staffEmailForm = document.getElementById("staff-email-form");
-    if (toggleStaffEmailBtn && staffEmailForm) {
-      toggleStaffEmailBtn.addEventListener("click", () => staffEmailForm.classList.toggle("hidden"));
-    }
+      const okEmail = setFieldError("signin-email", "err-signin-email", isValidEmail(email));
+      const okPass = setFieldError("signin-password", "err-signin-password", password ? "" : "Password is required.");
+      if (!okEmail || !okPass) return;
 
-    async function performLogin(email, password) {
       const res = await fetch("/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -335,52 +286,6 @@
         return;
       }
       navigateWithFade(data.redirect || "/");
-    }
-
-    document.getElementById("student-signin-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearAuthError();
-      const email = document.getElementById("signin-email").value.trim().toLowerCase();
-      const password = document.getElementById("signin-password").value;
-
-      const okEmail = setFieldError("signin-email", "err-signin-email", isValidEmail(email));
-      const okPass = setFieldError("signin-password", "err-signin-password", password ? "" : "Password is required.");
-      if (!okEmail || !okPass) return;
-
-      if (email === "admin@enrollease.edu" || email === "registrar@enrollease.edu") {
-        setFieldError("signin-email", "err-signin-email", "Use the Admin tab for staff access.");
-        showAuthError("Please use the 'Admin' tab to sign in with your access code.");
-        return;
-      }
-      await performLogin(email, password);
-    });
-
-    const ACCESS_CODE_MAP = {
-      "admin@123": { email: "admin@enrollease.edu", password: "admin123" },
-      "registrar@123": { email: "registrar@enrollease.edu", password: "registrar123" },
-    };
-
-    document.getElementById("admin-code-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearAuthError();
-      const code = document.getElementById("admin-access-code").value.trim();
-      const matched = ACCESS_CODE_MAP[code];
-      if (!matched) {
-        setFieldError("admin-access-code", "err-admin-code", "Invalid access code. Use 'admin@123' or 'registrar@123'.");
-        return;
-      }
-      await performLogin(matched.email, matched.password);
-    });
-
-    document.getElementById("staff-email-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearAuthError();
-      const email = document.getElementById("staff-email").value.trim();
-      const password = document.getElementById("staff-password").value;
-      const okEmail = setFieldError("staff-email", "err-staff-email", isValidEmail(email));
-      const okPass = setFieldError("staff-password", "err-staff-password", password ? "" : "Password is required.");
-      if (!okEmail || !okPass) return;
-      await performLogin(email, password);
     });
 
     document.getElementById("signup-form").addEventListener("submit", async (e) => {

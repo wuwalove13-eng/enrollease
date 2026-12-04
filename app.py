@@ -48,6 +48,23 @@ from dsa_core import (
     merge_sort,
 )
 
+def _load_local_env() -> None:
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if not os.path.exists(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+_load_local_env()
+
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "enrollease-dev-secret-key-bsis2")
@@ -162,6 +179,7 @@ def initialize_system() -> None:
 
 
 def _set_user_session(user: Dict[str, Any]) -> None:
+    session.pop("guest", None)
     update_user_last_login(user["id"])
     session["user"] = {
         "id": user["id"],
@@ -424,8 +442,17 @@ def _create_new_request(
     return record
 
 
+@app.route("/guest", methods=["GET"])
+def guest_mode():
+    session.pop("user", None)
+    session["guest"] = True
+    return redirect(url_for("home"))
+
+
 @app.route("/")
-def home() -> str:
+def home():
+    if "user" not in session and not session.get("guest"):
+        return redirect(url_for("login_page"))
     return render_template(
         "index.html",
         service_types=VALID_SERVICE_TYPES,
