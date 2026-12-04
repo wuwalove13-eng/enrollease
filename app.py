@@ -11,12 +11,15 @@ import os
 import random
 import threading
 import time
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
 from authlib.integrations.flask_client import OAuth
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from database import (
     clear_all_transactions,
@@ -46,9 +49,14 @@ from dsa_core import (
 )
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "enrollease-dev-secret-key-bsis2")
 
-# Google OAuth 2.0 Credentials
+UPLOAD_FOLDER = os.path.join(app.root_path, "static", "uploads")
+ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+# Google OAuth 2.0 Credentials (read from environment variables)
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 
@@ -82,6 +90,11 @@ VALID_ROLES = {"student", "registrar", "admin"}
 VALID_WINDOWS = {"Window 1", "Window 2", "Window 3"}
 AVG_MINUTES_PER_STUDENT = 3
 
+STAFF_ACCESS_CODES = {
+    os.environ.get("ADMIN_ACCESS_CODE", "admin@123"): "admin@enrollease.edu",
+    os.environ.get("REGISTRAR_ACCESS_CODE", "registrar@123"): "registrar@enrollease.edu",
+}
+
 state_lock = threading.Lock()
 
 fifo_queue = FIFOQueue()
@@ -96,7 +109,10 @@ def _index_in_hash_tables(record: Dict[str, Any]) -> None:
     hash_by_ref.insert(record["reference_number"].upper(), record)
     hash_by_queue.insert(record["queue_number"].upper(), record)
 
-    sid = record["student_id"].upper()
+    sid = record["student_id"].upper().strip()
+    if not sid or sid in ("N/A", "NO-ID", "NEW-APPLICANT", "TRANSFEREE"):
+        return
+
     existing_list = hash_by_student.get(sid)
     if existing_list is None:
         hash_by_student.insert(sid, [record])
@@ -138,6 +154,7 @@ def rebuild_dsa_from_db() -> None:
 
 def initialize_system() -> None:
     """Initialize SQLite tables, default staff/admin accounts, and load real records."""
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     init_db()
     seed_default_accounts()
     with state_lock:
@@ -156,22 +173,11 @@ def _set_user_session(user: Dict[str, Any]) -> None:
     }
 
 
-def login_required(view_func):
-    @functools.wraps(view_func)
-    def wrapped(*args, **kwargs):
-        if "user" not in session:
-            if request.path.startswith("/api/"):
-                return jsonify({"error": "Please sign in first."}), 401
-            return redirect(url_for("login_page"))
-        return view_func(*args, **kwargs)
-    return wrapped
-
-
 def staff_required(view_func):
     @functools.wraps(view_func)
     def wrapped(*args, **kwargs):
         if "user" not in session:
-            return jsonify({"error": "Please sign in first."}), 401
+            return jsonify({"error": "Staff or Admin sign in required."}), 401
         if session["user"].get("role") not in ("registrar", "admin"):
             return jsonify({"error": "Staff or Admin access required."}), 403
         return view_func(*args, **kwargs)
@@ -182,7 +188,7 @@ def admin_required(view_func):
     @functools.wraps(view_func)
     def wrapped(*args, **kwargs):
         if "user" not in session:
-            return jsonify({"error": "Please sign in first."}), 401
+            return jsonify({"error": "Admin sign in required."}), 401
         if session["user"].get("role") != "admin":
             return jsonify({"error": "Admin access required."}), 403
         return view_func(*args, **kwargs)
@@ -252,9 +258,41 @@ def auth_login():
     return jsonify({"message": "Signed in successfully!", "redirect": url_for("home")})
 
 
+@app.route("/auth/staff-login", methods=["POST"])
+def auth_staff_login():
+    """In-system login endpoint for Admin and Registrar Staff."""
+    data = request.get_json(silent=True) or {}
+    access_code = str(data.get("access_code", "")).strip()
+    email = str(data.get("email", "")).strip().lower()
+    password = str(data.get("password", ""))
+
+    if access_code:
+        mapped_email = STAFF_ACCESS_CODES.get(access_code)
+        if not mapped_email:
+            return jsonify({"error": "Invalid Admin / Staff access code."}), 401
+        user = get_user_by_email(mapped_email)
+        if user is None or user.get("role") not in ("registrar", "admin"):
+            return jsonify({"error": "Staff account not found."}), 404
+        _set_user_session(user)
+        return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
+
+    if not email or not password:
+        return jsonify({"error": "Enter an access code OR staff email and password."}), 400
+
+    user = get_user_by_email(email)
+    if user is None or not user.get("password_hash") or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "Invalid staff email or password."}), 401
+
+    if user.get("role") not in ("registrar", "admin"):
+        return jsonify({"error": "Only Registrar Staff or Admin accounts can sign in here."}), 403
+
+    _set_user_session(user)
+    return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
+
+
 @app.route("/auth/signup", methods=["POST"])
 def auth_signup():
-    """Public registration creates Student accounts only."""
+    """Public registration creates Student accounts only (Student ID is optional)."""
     data = request.get_json(silent=True) or {}
     full_name = str(data.get("full_name", "")).strip()
     email = str(data.get("email", "")).strip().lower()
@@ -266,8 +304,8 @@ def auth_signup():
         return jsonify({"error": "Please enter your full name."}), 400
     if "@" not in email or "." not in email:
         return jsonify({"error": "Please enter a valid email address."}), 400
-    if len(student_id) < 4:
-        return jsonify({"error": "Please enter a valid Student ID (at least 4 characters)."}), 400
+    if student_id and len(student_id) < 4:
+        return jsonify({"error": "If provided, Student ID must be at least 4 characters."}), 400
     if len(password) < 6:
         return jsonify({"error": "Password must be at least 6 characters long."}), 400
     if password != confirm_password:
@@ -345,7 +383,7 @@ def logout():
 
 
 # ==============================================================================
-# QUEUE & TRANSACTION ROUTES
+# QUEUE & TRANSACTION ROUTES (PUBLIC KIOSK + MONITOR, STAFF CONTROLS PROTECTED)
 # ==============================================================================
 def _create_new_request(
     student_id: str,
@@ -364,11 +402,12 @@ def _create_new_request(
         queue_number = f"Q-{seq:04d}"
         reference_number = f"REF-{datetime.now().strftime('%Y%m%d')}-{seq:04d}"
 
+    clean_sid = student_id.strip().upper() or "N/A"
     record = {
         "arrival_seq": seq,
         "queue_number": queue_number,
         "reference_number": reference_number,
-        "student_id": student_id.strip().upper(),
+        "student_id": clean_sid,
         "student_name": student_name.strip(),
         "transaction_type": transaction_type,
         "priority_level": priority_level,
@@ -386,17 +425,15 @@ def _create_new_request(
 
 
 @app.route("/")
-@login_required
 def home() -> str:
     return render_template(
         "index.html",
         service_types=VALID_SERVICE_TYPES,
-        user=session["user"],
+        user=session.get("user"),
     )
 
 
 @app.route("/api/state", methods=["GET"])
-@login_required
 def api_get_state():
     sort_by = request.args.get("sort_by", "arrival_seq")
     order = request.args.get("order", "desc")
@@ -467,6 +504,7 @@ def api_get_state():
             "hash_entries": hash_by_ref.size(),
             "hash_capacity": hash_by_ref.capacity,
             "hash_load_factor": hash_by_ref.load_factor(),
+            "bucket_snapshot": hash_by_ref.bucket_snapshot(limit=10),
         }
 
         dsa_visual = {
@@ -494,14 +532,38 @@ def api_get_state():
             "transactions": sorted_records,
             "stats": counts,
             "by_type": by_type,
+            "service_breakdown": by_type,
             "dsa_metrics": dsa_metrics,
             "dsa_visual": dsa_visual,
         }
     )
 
 
+@app.route("/api/upload-doc", methods=["POST"])
+def api_upload_doc():
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        return jsonify({"error": "No image file provided."}), 400
+
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        return jsonify({"error": "Only JPG, PNG, WEBP, or GIF images are allowed."}), 400
+
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    file.seek(0)
+    if size > MAX_UPLOAD_BYTES:
+        return jsonify({"error": "Photo must be 5MB or smaller."}), 400
+
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+    safe_base = secure_filename(file.filename.rsplit(".", 1)[0]) or "doc"
+    unique_name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_base}.{ext}"
+    file.save(os.path.join(UPLOAD_FOLDER, unique_name))
+
+    return jsonify({"url": url_for("static", filename=f"uploads/{unique_name}")}), 201
+
+
 @app.route("/api/requests", methods=["POST"])
-@login_required
 def api_create_request():
     data = request.get_json(silent=True) or {}
     student_id = str(data.get("student_id", "")).strip()
@@ -514,8 +576,8 @@ def api_create_request():
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid priority level."}), 400
 
-    if not student_id or len(student_id) < 4:
-        return jsonify({"error": "Please enter a valid Student ID (at least 4 characters)."}), 400
+    if student_id and student_id.upper() != "N/A" and len(student_id) < 4:
+        return jsonify({"error": "If provided, Student ID must be at least 4 characters."}), 400
     if not student_name or len(student_name) < 2:
         return jsonify({"error": "Please enter the student's full name."}), 400
     if transaction_type not in VALID_SERVICE_TYPES:
@@ -525,7 +587,7 @@ def api_create_request():
 
     with state_lock:
         record = _create_new_request(
-            student_id=student_id,
+            student_id=student_id or "N/A",
             student_name=student_name,
             transaction_type=transaction_type,
             priority_level=priority_level,
@@ -614,7 +676,6 @@ def api_update_status(reference_number: str):
 
 
 @app.route("/api/search", methods=["GET"])
-@login_required
 def api_search():
     query = request.args.get("q", "").strip().upper()
     method = request.args.get("method", "hash").strip().lower()
@@ -810,6 +871,7 @@ def api_run_benchmark():
 
 
 @app.route("/api/queue/clear", methods=["POST"])
+@app.route("/api/demo/reset", methods=["POST"])
 @admin_required
 def api_clear_queue():
     with state_lock:
@@ -891,6 +953,7 @@ def api_admin_delete_user(user_id: int):
         return jsonify({"error": "Account not found."}), 404
     return jsonify({"message": "Account removed."})
 
+
 @app.route("/about")
 def about_page():
     return render_template("about.html")
@@ -899,6 +962,7 @@ def about_page():
 @app.route("/privacy")
 def privacy_page():
     return render_template("privacy.html")
+
 
 initialize_system()
 

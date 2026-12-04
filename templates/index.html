@@ -11,10 +11,13 @@
     <div class="splash-content">
       <div class="splash-logo">EE</div>
       <h1 class="splash-title">EnrollEase</h1>
-      <p class="splash-sub">Welcome, {{ user.full_name }}</p>
+      <p class="splash-sub">Welcome, {{ user.full_name if user else 'Guest' }}</p>
       <div class="splash-loader"><div class="splash-loader-bar"></div></div>
     </div>
   </div>
+
+  {% set is_staff = user and user.role in ('registrar', 'admin') %}
+  {% set is_admin = user and user.role == 'admin' %}
 
   <header class="topbar">
     <div class="container topbar-inner">
@@ -26,17 +29,26 @@
         </div>
       </div>
       <div class="user-bar">
+        {% if user %}
         <div class="user-chip">
           <span class="user-name">{{ user.full_name }}</span>
           <span class="role-badge">{{ user.role | upper }}</span>
         </div>
+        {% if not is_staff %}
+        <button type="button" id="open-staff-login-btn" class="btn btn-secondary btn-sm">Admin / Staff</button>
+        {% endif %}
         <a href="/logout" class="btn-logout">Logout</a>
+        {% else %}
+        <div class="user-chip">
+          <span class="user-name">Guest Mode</span>
+          <span class="role-badge">STUDENT</span>
+        </div>
+        <a href="/login" class="btn btn-outline btn-sm">Login / Sign Up</a>
+        <button type="button" id="open-staff-login-btn" class="btn btn-secondary btn-sm">Admin / Staff</button>
+        {% endif %}
       </div>
     </div>
   </header>
-
-  {% set is_staff = user.role in ('registrar', 'admin') %}
-  {% set is_admin = user.role == 'admin' %}
 
   <nav class="nav-tabs">
     <div class="container nav-inner">
@@ -58,7 +70,7 @@
     <div id="toast" class="toast hidden"></div>
 
     {% if not is_staff %}
-    <!-- REQUEST QUEUE NUMBER (STUDENTS ONLY) -->
+    <!-- REQUEST QUEUE NUMBER (GUESTS & STUDENTS) -->
     <section id="tab-kiosk" class="tab-panel active">
       <div class="grid-2">
         <div class="card">
@@ -67,7 +79,7 @@
             <span class="pill pill-blue">Online Queue Form</span>
           </div>
           <form id="request-form" class="form-stack" novalidate>
-            <!-- MAGKATABI: STUDENT TYPE + STUDENT ID -->
+            <!-- MAGKATABI: STUDENT TYPE + OPTIONAL STUDENT ID -->
             <div class="grid-2">
               <div class="form-group">
                 <label for="cmdi_student_type">Enrollment / Student Type *</label>
@@ -80,12 +92,12 @@
               </div>
 
               <div class="form-group">
-                <label id="student_id_label" for="student_id">Student ID * (e.g., 2025-00410)</label>
+                <label id="student_id_label" for="student_id">Student ID (Optional)</label>
                 <input
                   type="text"
                   id="student_id"
-                  value="{{ user.student_id }}"
-                  placeholder="e.g., 2025-00410"
+                  value="{{ user.student_id if user else '' }}"
+                  placeholder="Optional (e.g., 2025-00410)"
                 />
                 <small class="field-error" id="err-student_id"></small>
               </div>
@@ -96,7 +108,7 @@
               <input
                 type="text"
                 id="student_name"
-                value="{{ user.full_name if user.role == 'student' else '' }}"
+                value="{{ user.full_name if user and user.role == 'student' else '' }}"
                 placeholder="e.g., Dela Cruz, Jose R."
                 required
               />
@@ -295,14 +307,14 @@
             <div class="mini-info">
               <div><strong>Regular Lane:</strong> First Come, First Served (FIFO Queue)</div>
               <div><strong>Priority Lane:</strong> Served first based on priority level</div>
-              <div><strong>Fast Lookup:</strong> Saved for instant search by ID or Queue #</div>
+              <div><strong>Fast Lookup:</strong> Saved for instant search by Queue # or ID</div>
             </div>
           </div>
 
           <div class="divider"></div>
           <h3>Check My Queue Status</h3>
           <div class="inline-form">
-            <input type="text" id="kiosk-lookup-input" placeholder="Enter Queue # (Q-0001) or Student ID" />
+            <input type="text" id="kiosk-lookup-input" placeholder="Enter Queue # (Q-0001), Ref #, or Student ID" />
             <button type="button" id="kiosk-lookup-btn" class="btn btn-secondary">Check Status</button>
           </div>
           <div id="kiosk-lookup-result" class="lookup-box"></div>
@@ -528,7 +540,7 @@
         <form id="admin-create-user-form" class="admin-form-grid" novalidate>
           <input type="text" id="adm-name" placeholder="Full Name (Letters only) *" required />
           <input type="email" id="adm-email" placeholder="Email Address *" required />
-          <input type="text" id="adm-sid" placeholder="Student ID (if Student)" />
+          <input type="text" id="adm-sid" placeholder="Student ID (Optional)" />
           <select id="adm-role">
             <option value="registrar">Registrar Staff</option>
             <option value="admin">System Admin</option>
@@ -556,6 +568,45 @@
     </section>
     {% endif %}
   </main>
+
+  <!-- IN-SYSTEM ADMIN / STAFF LOGIN MODAL -->
+  <div id="staff-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
+    <div class="modal-card" style="max-width: 460px;">
+      <div class="modal-header">
+        <div>
+          <h2 id="staff-modal-title">Admin &amp; Registrar Login</h2>
+          <p class="subtext">Authorized personnel portal</p>
+        </div>
+        <button type="button" id="close-staff-login-btn" class="btn btn-secondary btn-sm">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="staff-login-error" class="auth-alert hidden"></div>
+        <form id="staff-login-form" class="form-stack" novalidate>
+          <div class="form-group">
+            <label for="staff-access-code">Access Code (Quick Staff Login)</label>
+            <div class="inline-form" style="margin-top: 0;">
+              <input type="password" id="staff-access-code" placeholder="Enter staff / admin access code" />
+              <button type="button" id="toggle-staff-code-btn" class="btn btn-secondary">Show</button>
+            </div>
+          </div>
+
+          <div class="auth-divider"><span>OR SIGN IN WITH STAFF ACCOUNT</span></div>
+
+          <div class="form-group">
+            <label for="staff-login-email">Staff / Admin Email</label>
+            <input type="email" id="staff-login-email" placeholder="e.g., admin@enrollease.edu" />
+          </div>
+
+          <div class="form-group">
+            <label for="staff-login-password">Password</label>
+            <input type="password" id="staff-login-password" placeholder="Enter password" />
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg">Sign In to Staff Portal</button>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- CHECK INFO MODAL -->
   <div id="check-info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="check-info-title">
