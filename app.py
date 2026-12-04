@@ -6,14 +6,20 @@ Student Enrollment and Registrar Queue Management System.
 
 import csv
 import functools
+import html as html_lib
 import io
+import json
 import os
 import random
+import smtplib
 import threading
 import time
+import urllib.request
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Any, Dict, List, Optional, Tuple
 
 from authlib.integrations.flask_client import OAuth
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
@@ -27,15 +33,20 @@ from database import (
     delete_user_by_id,
     fetch_all_transactions,
     fetch_all_users,
+    fetch_notifications_for_user,
     get_next_arrival_seq,
     get_user_by_email,
     get_user_by_google_sub,
     get_user_by_id,
     init_db,
+    insert_notification,
     insert_transaction,
     link_google_sub,
     seed_default_accounts,
+    update_transaction_followup_email,
+    update_transaction_followup_photos,
     update_transaction_status,
+    update_transaction_verification,
     update_user_last_login,
     update_user_role,
 )
@@ -47,6 +58,7 @@ from dsa_core import (
     binary_search,
     merge_sort,
 )
+
 
 def _load_local_env() -> None:
     env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
@@ -63,6 +75,7 @@ def _load_local_env() -> None:
             if k and k not in os.environ:
                 os.environ[k] = v
 
+
 _load_local_env()
 
 app = Flask(__name__)
@@ -73,7 +86,6 @@ UPLOAD_FOLDER = os.path.join(app.root_path, "static", "uploads")
 ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
-# Google OAuth 2.0 Credentials (read from environment variables)
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 
@@ -102,7 +114,13 @@ VALID_SERVICE_TYPES = [
     "Other Registrar Service",
 ]
 
-VALID_STATUSES = {"Waiting", "Currently Being Served", "Completed", "Cancelled"}
+VALID_STATUSES = {
+    "Waiting",
+    "Currently Being Served",
+    "Needs Follow-Up",
+    "Completed",
+    "Cancelled",
+}
 VALID_ROLES = {"student", "registrar", "admin"}
 VALID_WINDOWS = {"Window 1", "Window 2", "Window 3"}
 AVG_MINUTES_PER_STUDENT = 3
@@ -122,6 +140,139 @@ hash_by_student = HashTable(initial_capacity=64)
 scheduler = PriorityScheduler(priority_heap, fifo_queue, hash_by_ref)
 
 
+# ==============================================================================
+# EMAIL NOTIFICATION HELPER (HTTPS FOR RENDER + SMTP FALLBACK FOR LOCAL)
+# ==============================================================================
+def _http_post_json(url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
+    body = json.dumps(payload).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return resp.status, resp.read().decode("utf-8", errors="ignore")
+
+
+def _send_gmail_notification(
+    to_email: str,
+    subject: str,
+    headline: str,
+    body_lines: List[str],
+    missing_docs: Optional[List[str]] = None,
+    badge_text: str = "EnrollEase Update",
+    badge_color: str = "#0a2472",
+) -> Tuple[bool, str]:
+    recipient = str(to_email or "").strip()
+    if not recipient or "@" not in recipient:
+        return False, "No valid follow-up Gmail provided."
+
+    missing_list = missing_docs or []
+    safe_headline = html_lib.escape(headline)
+    safe_badge = html_lib.escape(badge_text)
+    lines_html = "".join(f"<p style='margin:6px 0;color:#1e293b;font-size:14px;'>{html_lib.escape(line)}</p>" for line in body_lines)
+
+    missing_html = ""
+    if missing_list:
+        items_html = "".join(f"<li style='margin:4px 0;'>{html_lib.escape(item)}</li>" for item in missing_list)
+        missing_html = f"""
+        <div style="margin:14px 0;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;">
+          <strong style="color:#b91c1c;font-size:13px;">Missing / Follow-Up Requirements:</strong>
+          <ul style="margin:8px 0 0 18px;padding:0;color:#7f1d1d;font-size:13px;">{items_html}</ul>
+        </div>
+        """
+
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e6f0;">
+        <div style="background:linear-gradient(135deg,#061647,#0a2472);padding:18px 22px;color:#ffffff;border-bottom:3px solid #f5821f;">
+          <div style="font-size:18px;font-weight:bold;">EnrollEase — CMDI Registrar</div>
+          <div style="font-size:12px;color:#fde68a;margin-top:2px;">Student Enrollment &amp; Queue Management System</div>
+        </div>
+        <div style="padding:22px;">
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{badge_color};color:#ffffff;font-size:12px;font-weight:bold;">
+            {safe_badge}
+          </span>
+          <h2 style="margin:12px 0 10px;color:#061647;font-size:18px;">{safe_headline}</h2>
+          {lines_html}
+          {missing_html}
+          <p style="margin-top:18px;font-size:12px;color:#64748b;border-top:1px solid #e2e6f0;padding-top:12px;">
+            You can check your live queue and upload follow-up documents inside your EnrollEase account.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+
+    plain_lines = [headline, ""] + body_lines
+    if missing_list:
+        plain_lines.append("")
+        plain_lines.append("Missing / Follow-Up Requirements:")
+        plain_lines.extend([f"- {m}" for m in missing_list])
+    plain_body = "\n".join(plain_lines)
+
+    # 1. Google Apps Script Web App (HTTPS - works on Render Free Tier & sends via your Gmail)
+    webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
+    if webhook_url:
+        try:
+            status, _ = _http_post_json(
+                webhook_url,
+                {
+                    "to": recipient,
+                    "subject": subject,
+                    "html": html_body,
+                    "text": plain_body,
+                },
+            )
+            if 200 <= status < 300:
+                return True, f"Sent to {recipient} via Gmail"
+        except Exception as exc:
+            return False, f"Gmail webhook error: {exc}"
+
+    # 2. Brevo HTTP API (HTTPS - works on Render Free Tier)
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        sender_email = os.environ.get("BREVO_SENDER_EMAIL", os.environ.get("SMTP_EMAIL", "wuwalove13@gmail.com")).strip()
+        try:
+            status, _ = _http_post_json(
+                "https://api.brevo.com/v3/smtp/email",
+                {
+                    "sender": {"name": "EnrollEase CMDI", "email": sender_email},
+                    "to": [{"email": recipient}],
+                    "subject": subject,
+                    "htmlContent": html_body,
+                    "textContent": plain_body,
+                },
+                headers={"api-key": brevo_key},
+            )
+            if 200 <= status < 300:
+                return True, f"Sent to {recipient} via Brevo"
+        except Exception as exc:
+            return False, f"Brevo API error: {exc}"
+
+    # 3. Direct Gmail SMTP (for Local Testing on 127.0.0.1)
+    smtp_email = os.environ.get("SMTP_EMAIL", "").strip()
+    smtp_pass = os.environ.get("SMTP_APP_PASSWORD", "").strip()
+    if smtp_email and smtp_pass:
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = f"EnrollEase CMDI <{smtp_email}>"
+            msg["To"] = recipient
+            msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=6) as server:
+                server.login(smtp_email, smtp_pass)
+                server.sendmail(smtp_email, [recipient], msg.as_string())
+            return True, f"Sent to {recipient} via Gmail SMTP"
+        except Exception as exc:
+            return False, f"SMTP error: {exc}"
+
+    return False, "Saved in-app notification (set GMAIL_WEBHOOK_URL or BREVO_API_KEY for live Gmail delivery)"
+
+
+# ==============================================================================
+# DSA INDEXING & STATE HELPERS
+# ==============================================================================
 def _index_in_hash_tables(record: Dict[str, Any]) -> None:
     hash_by_ref.insert(record["reference_number"].upper(), record)
     hash_by_queue.insert(record["queue_number"].upper(), record)
@@ -248,6 +399,21 @@ def _compute_queue_position(record: Dict[str, Any]) -> Dict[str, int]:
         "ahead_count": ahead,
         "est_wait_mins": (ahead + 1) * AVG_MINUTES_PER_STUDENT,
     }
+
+
+def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
+    """Return the user's latest non-cancelled Enrollment Assistance record (if any)."""
+    matches = [
+        r
+        for r in hash_by_ref.values()
+        if r.get("user_id") == user_id
+        and r.get("transaction_type") == "Enrollment Assistance"
+        and r.get("status") != "Cancelled"
+    ]
+    if not matches:
+        return None
+    matches.sort(key=lambda r: r["arrival_seq"], reverse=True)
+    return matches[0]
 
 
 # ==============================================================================
@@ -412,7 +578,7 @@ def logout():
 
 
 # ==============================================================================
-# QUEUE & TRANSACTION ROUTES (PUBLIC KIOSK + MONITOR, STAFF CONTROLS PROTECTED)
+# QUEUE & TRANSACTION ROUTES
 # ==============================================================================
 def _create_new_request(
     student_id: str,
@@ -420,6 +586,10 @@ def _create_new_request(
     transaction_type: str,
     priority_level: int,
     notes: str,
+    user_id: Optional[int] = None,
+    followup_email: str = "",
+    verified_docs: Optional[List[str]] = None,
+    missing_docs: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     seq = get_next_arrival_seq()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -444,6 +614,12 @@ def _create_new_request(
         "notes": notes.strip(),
         "status": "Waiting",
         "window_name": "",
+        "user_id": user_id,
+        "followup_email": followup_email.strip().lower(),
+        "verified_docs": list(verified_docs or []),
+        "missing_docs": list(missing_docs or []),
+        "admin_remarks": "",
+        "followup_photos": [],
         "created_at": now_str,
         "updated_at": now_str,
     }
@@ -461,6 +637,7 @@ def home() -> str:
         service_types=VALID_SERVICE_TYPES,
         user=session["user"],
     )
+
 
 @app.route("/api/state", methods=["GET"])
 @login_required
@@ -480,6 +657,7 @@ def api_get_state():
     }
     key_func = valid_sort_keys.get(sort_by, valid_sort_keys["arrival_seq"])
     reverse = order.lower() == "desc"
+    current_user = session["user"]
 
     with state_lock:
         all_records = hash_by_ref.values()
@@ -510,6 +688,7 @@ def api_get_state():
             "total": len(all_records),
             "waiting": 0,
             "serving": 0,
+            "followup": 0,
             "completed": 0,
             "cancelled": 0,
         }
@@ -520,6 +699,8 @@ def api_get_state():
                 counts["waiting"] += 1
             elif st == "Currently Being Served":
                 counts["serving"] += 1
+            elif st == "Needs Follow-Up":
+                counts["followup"] += 1
             elif st == "Completed":
                 counts["completed"] += 1
             elif st == "Cancelled":
@@ -554,6 +735,22 @@ def api_get_state():
             "hash_buckets": hash_by_ref.bucket_snapshot(limit=10),
         }
 
+        my_enrollment = None
+        has_locked_enrollment = False
+        my_notifications: List[Dict[str, Any]] = []
+        if current_user.get("role") == "student":
+            found_enr = _find_user_enrollment(current_user["id"])
+            if found_enr is not None:
+                has_locked_enrollment = True
+                my_enrollment = dict(found_enr)
+                my_enrollment.update(_compute_queue_position(found_enr))
+                my_notifications = fetch_notifications_for_user(
+                    user_id=current_user["id"],
+                    reference_number=found_enr["reference_number"],
+                )
+            else:
+                my_notifications = fetch_notifications_for_user(user_id=current_user["id"])
+
     return jsonify(
         {
             "currently_serving": currently_serving,
@@ -565,6 +762,9 @@ def api_get_state():
             "service_breakdown": by_type,
             "dsa_metrics": dsa_metrics,
             "dsa_visual": dsa_visual,
+            "my_enrollment": my_enrollment,
+            "has_locked_enrollment": has_locked_enrollment,
+            "my_notifications": my_notifications,
         }
     )
 
@@ -598,10 +798,15 @@ def api_upload_doc():
 @login_required
 def api_create_request():
     data = request.get_json(silent=True) or {}
+    current_user = session["user"]
     student_id = str(data.get("student_id", "")).strip()
     student_name = str(data.get("student_name", "")).strip()
     transaction_type = str(data.get("transaction_type", "")).strip()
     notes = str(data.get("notes", "")).strip()
+    followup_email = str(data.get("followup_email", "")).strip().lower() or current_user.get("email", "").lower()
+
+    checked_docs = data.get("checked_docs") if isinstance(data.get("checked_docs"), list) else []
+    missing_docs = data.get("missing_docs") if isinstance(data.get("missing_docs"), list) else []
 
     try:
         priority_level = int(data.get("priority_level", 3))
@@ -616,14 +821,32 @@ def api_create_request():
         return jsonify({"error": "Please select a valid service type."}), 400
     if priority_level not in PRIORITY_LABELS:
         return jsonify({"error": "Priority level must be 1, 2, or 3."}), 400
+    if not followup_email or "@" not in followup_email or "." not in followup_email:
+        return jsonify({"error": "Please provide a valid Gmail address for follow-up updates."}), 400
 
     with state_lock:
+        if transaction_type == "Enrollment Assistance" and current_user.get("role") == "student":
+            existing_enr = _find_user_enrollment(current_user["id"])
+            if existing_enr is not None:
+                return jsonify(
+                    {
+                        "error": (
+                            f"Your account already has an Enrollment record ({existing_enr['queue_number']}). "
+                            "You cannot enroll again on this account—please wait for Registrar updates."
+                        )
+                    }
+                ), 409
+
         record = _create_new_request(
             student_id=student_id or "N/A",
             student_name=student_name,
             transaction_type=transaction_type,
             priority_level=priority_level,
             notes=notes,
+            user_id=current_user["id"],
+            followup_email=followup_email,
+            verified_docs=[],
+            missing_docs=[str(x) for x in missing_docs],
         )
         position_info = _compute_queue_position(record)
 
@@ -632,6 +855,44 @@ def api_create_request():
         if priority_level in (1, 2)
         else "Regular Lane (FIFO Queue)"
     )
+
+    body_lines = [
+        f"Hi {record['student_name']}, your {record['transaction_type']} request has been submitted!",
+        f"Queue Number: {record['queue_number']}",
+        f"Reference Code: {record['reference_number']}",
+        f"Lane: {record['priority_label']}",
+    ]
+    if checked_docs:
+        body_lines.append(f"Documents Declared Ready ({len(checked_docs)}): {', '.join(checked_docs)}")
+    if missing_docs:
+        body_lines.append("Note: You marked some documents as 'To Follow'. Please bring or upload them for Registrar verification.")
+    else:
+        body_lines.append("Status: Waiting for Registrar counter verification.")
+
+    email_sent, email_detail = _send_gmail_notification(
+        to_email=followup_email,
+        subject=f"[EnrollEase] Queue Ticket {record['queue_number']} — {record['transaction_type']}",
+        headline="Your Enrollment / Queue Request is Confirmed!",
+        body_lines=body_lines,
+        missing_docs=[str(x) for x in missing_docs],
+        badge_text=f"Ticket {record['queue_number']}",
+        badge_color="#0a2472",
+    )
+
+    notif_msg = (
+        f"Ticket {record['queue_number']} ({record['reference_number']}) submitted. "
+        + (f"Marked To Follow: {', '.join(missing_docs)}." if missing_docs else "Waiting for Registrar review.")
+    )
+    insert_notification(
+        user_id=current_user["id"],
+        reference_number=record["reference_number"],
+        recipient_email=followup_email,
+        title="Request Submitted Successfully",
+        message=notif_msg,
+        missing_docs=[str(x) for x in missing_docs],
+        email_sent=email_sent,
+    )
+
     return (
         jsonify(
             {
@@ -639,9 +900,205 @@ def api_create_request():
                 "record": record,
                 "routed_to": queue_used,
                 "position": position_info,
+                "email_sent": email_sent,
+                "email_detail": email_detail,
             }
         ),
         201,
+    )
+
+
+@app.route("/api/requests/<reference_number>/followup-email", methods=["POST"])
+@login_required
+def api_update_followup_email(reference_number: str):
+    data = request.get_json(silent=True) or {}
+    new_email = str(data.get("followup_email", "")).strip().lower()
+    current_user = session["user"]
+
+    if not new_email or "@" not in new_email or "." not in new_email:
+        return jsonify({"error": "Please enter a valid Gmail address."}), 400
+
+    with state_lock:
+        record = hash_by_ref.get(reference_number.upper())
+        if record is None:
+            return jsonify({"error": "Reference number not found."}), 404
+        if current_user.get("role") not in ("registrar", "admin") and record.get("user_id") != current_user["id"]:
+            return jsonify({"error": "Unauthorized to update this record."}), 403
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        record["followup_email"] = new_email
+        record["updated_at"] = now_str
+        update_transaction_followup_email(record["reference_number"], new_email, now_str)
+
+    return jsonify({"message": f"Follow-up Gmail updated to {new_email}.", "record": record})
+
+
+@app.route("/api/requests/<reference_number>/followup-upload", methods=["POST"])
+@login_required
+def api_followup_upload(reference_number: str):
+    current_user = session["user"]
+    doc_label = str(request.form.get("doc_label", "")).strip() or "Follow-Up Document"
+    file = request.files.get("file")
+
+    if file is None or not file.filename:
+        return jsonify({"error": "Please select an image file to upload."}), 400
+
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        return jsonify({"error": "Only JPG, PNG, WEBP, or GIF images are allowed."}), 400
+
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    file.seek(0)
+    if size > MAX_UPLOAD_BYTES:
+        return jsonify({"error": "Photo must be 5MB or smaller."}), 400
+
+    with state_lock:
+        record = hash_by_ref.get(reference_number.upper())
+        if record is None:
+            return jsonify({"error": "Reference number not found."}), 404
+        if current_user.get("role") not in ("registrar", "admin") and record.get("user_id") != current_user["id"]:
+            return jsonify({"error": "Unauthorized to upload to this record."}), 403
+
+        os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+        safe_base = secure_filename(file.filename.rsplit(".", 1)[0]) or "followup"
+        unique_name = f"followup_{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_base}.{ext}"
+        file.save(os.path.join(UPLOAD_FOLDER, unique_name))
+        photo_url = url_for("static", filename=f"uploads/{unique_name}")
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        photos = list(record.get("followup_photos") or [])
+        photos.append({"label": doc_label, "url": photo_url, "uploaded_at": now_str})
+        record["followup_photos"] = photos
+        record["updated_at"] = now_str
+        update_transaction_followup_photos(record["reference_number"], photos, now_str)
+
+    insert_notification(
+        user_id=record.get("user_id"),
+        reference_number=record["reference_number"],
+        recipient_email=record.get("followup_email", ""),
+        title="Follow-Up Photo Uploaded",
+        message=f"You uploaded '{doc_label}'. Waiting for Registrar review.",
+        missing_docs=record.get("missing_docs", []),
+        email_sent=False,
+    )
+
+    return jsonify({"message": f"Uploaded '{doc_label}' for Registrar review!", "record": record}), 201
+
+
+@app.route("/api/requests/<reference_number>/verify", methods=["POST"])
+@staff_required
+def api_verify_request(reference_number: str):
+    """Admin/Registrar saves missing/verified requirements, remarks, and sends Gmail notification."""
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "follow_up")).strip().lower()
+    verified_docs = [str(x) for x in (data.get("verified_docs") or []) if str(x).strip()]
+    missing_docs = [str(x) for x in (data.get("missing_docs") or []) if str(x).strip()]
+    admin_remarks = str(data.get("admin_remarks", "")).strip()
+
+    if action not in ("follow_up", "complete", "waiting"):
+        return jsonify({"error": "Invalid verification action."}), 400
+
+    with state_lock:
+        record = hash_by_ref.get(reference_number.upper())
+        if record is None:
+            return jsonify({"error": "Reference number not found."}), 404
+
+        old_status = record["status"]
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        if action == "complete":
+            new_status = "Completed"
+            missing_docs = []
+        elif action == "waiting":
+            new_status = "Waiting"
+        else:
+            new_status = "Needs Follow-Up"
+
+        record["status"] = new_status
+        record["verified_docs"] = verified_docs
+        record["missing_docs"] = missing_docs
+        record["admin_remarks"] = admin_remarks
+        record["updated_at"] = now_str
+
+        update_transaction_verification(
+            reference_number=record["reference_number"],
+            new_status=new_status,
+            verified_docs=verified_docs,
+            missing_docs=missing_docs,
+            admin_remarks=admin_remarks,
+            updated_at=now_str,
+        )
+
+        if new_status == "Waiting" and old_status != "Waiting":
+            _enqueue_if_waiting(record)
+
+    recipient = record.get("followup_email", "").strip()
+    email_sent = False
+    email_detail = "Status updated."
+
+    if action == "complete":
+        lines = [
+            f"Congratulations, {record['student_name']}!",
+            f"Your {record['transaction_type']} ({record['queue_number']} / {record['reference_number']}) has been CONFIRMED COMPLETE by the CMDI Registrar.",
+            "All required documents have been verified.",
+        ]
+        if admin_remarks:
+            lines.append(f"Registrar Note: {admin_remarks}")
+        email_sent, email_detail = _send_gmail_notification(
+            to_email=recipient,
+            subject=f"[EnrollEase] Requirements Complete — {record['queue_number']}",
+            headline="Enrollment Requirements Confirmed Complete!",
+            body_lines=lines,
+            missing_docs=[],
+            badge_text="Completed ✓",
+            badge_color="#059669",
+        )
+        insert_notification(
+            user_id=record.get("user_id"),
+            reference_number=record["reference_number"],
+            recipient_email=recipient,
+            title="Requirements Confirmed Complete!",
+            message=(admin_remarks or "All enrollment requirements have been verified and marked Complete by the Registrar."),
+            missing_docs=[],
+            email_sent=email_sent,
+        )
+    elif action == "follow_up":
+        lines = [
+            f"Hi {record['student_name']}, the CMDI Registrar reviewed your {record['transaction_type']} ({record['queue_number']}).",
+            "Please check the missing / follow-up requirements listed below and upload them in your EnrollEase tracker or bring them to the Registrar.",
+        ]
+        if admin_remarks:
+            lines.append(f"Registrar Remarks: {admin_remarks}")
+        email_sent, email_detail = _send_gmail_notification(
+            to_email=recipient,
+            subject=f"[EnrollEase] Action Needed: Follow-Up Requirements ({record['queue_number']})",
+            headline="Follow-Up Requirements Needed",
+            body_lines=lines,
+            missing_docs=missing_docs,
+            badge_text="Needs Follow-Up",
+            badge_color="#d97706",
+        )
+        summary_msg = (
+            f"Missing: {', '.join(missing_docs)}. " if missing_docs else "Registrar requested a follow-up. "
+        ) + (f"Note: {admin_remarks}" if admin_remarks else "")
+        insert_notification(
+            user_id=record.get("user_id"),
+            reference_number=record["reference_number"],
+            recipient_email=recipient,
+            title="Registrar Follow-Up Needed",
+            message=summary_msg.strip(),
+            missing_docs=missing_docs,
+            email_sent=email_sent,
+        )
+
+    return jsonify(
+        {
+            "message": f"Updated {record['queue_number']} ({new_status}). {email_detail}",
+            "record": record,
+            "email_sent": email_sent,
+            "email_detail": email_detail,
+        }
     )
 
 
@@ -703,6 +1160,28 @@ def api_update_status(reference_number: str):
                 _enqueue_if_waiting(record)
         else:
             update_transaction_status(record["reference_number"], new_status, now_str)
+
+    if new_status == "Completed" and record.get("followup_email"):
+        email_sent, _ = _send_gmail_notification(
+            to_email=record["followup_email"],
+            subject=f"[EnrollEase] Request Completed — {record['queue_number']}",
+            headline="Your Registrar Transaction is Complete!",
+            body_lines=[
+                f"Hi {record['student_name']}, your {record['transaction_type']} ({record['queue_number']}) has been marked Completed.",
+                "Thank you for using EnrollEase!",
+            ],
+            badge_text="Completed ✓",
+            badge_color="#059669",
+        )
+        insert_notification(
+            user_id=record.get("user_id"),
+            reference_number=record["reference_number"],
+            recipient_email=record["followup_email"],
+            title="Transaction Completed",
+            message=f"Your {record['transaction_type']} ({record['queue_number']}) was marked Completed.",
+            missing_docs=[],
+            email_sent=email_sent,
+        )
 
     return jsonify({"message": f"Updated {record['queue_number']} to {new_status}.", "record": record})
 
@@ -788,9 +1267,12 @@ def api_export_csv():
             "Reference Number",
             "Student ID",
             "Student Name",
+            "Follow-Up Gmail",
             "Service Type",
             "Priority",
             "Status",
+            "Missing Docs",
+            "Admin Remarks",
             "Window",
             "Notes",
             "Created At",
@@ -804,9 +1286,12 @@ def api_export_csv():
                 r["reference_number"],
                 r["student_id"],
                 r["student_name"],
+                r.get("followup_email", ""),
                 r["transaction_type"],
                 r["priority_label"],
                 r["status"],
+                "; ".join(r.get("missing_docs", [])),
+                r.get("admin_remarks", ""),
                 r.get("window_name", ""),
                 r.get("notes", ""),
                 r["created_at"],

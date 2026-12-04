@@ -1277,3 +1277,84 @@ input:focus, select:focus, textarea:focus {
     box-shadow: none;
   }
 }
+/* ======================================================================= */
+/* STUDENT ENROLLMENT TRACKER, ALERTS & NOTIFICATIONS                      */
+/* ======================================================================= */
+.mb-16 { margin-bottom: 16px; }
+
+.turn-alert {
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 0.88rem;
+  border: 1.5px solid transparent;
+}
+
+.turn-now {
+  background: var(--green-bg);
+  color: var(--green);
+  border-color: #6ee7b7;
+}
+
+.turn-soon {
+  background: var(--sky);
+  color: var(--navy-dark);
+  border-color: #93c5fd;
+}
+
+.turn-followup {
+  background: var(--amber-bg);
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.tracker-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tracker-req-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.84rem;
+}
+
+.tracker-req-row.req-ok { border-left: 3px solid var(--green); }
+.tracker-req-row.req-miss { border-left: 3px solid var(--red); }
+.tracker-req-row.req-pend { border-left: 3px solid var(--blue); }
+
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.notif-item {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  margin-bottom: 3px;
+}
+
+.followup-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}

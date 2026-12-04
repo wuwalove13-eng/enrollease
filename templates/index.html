@@ -60,7 +60,7 @@
       <button class="tab-btn" data-tab="admin">4. Registered Accounts</button>
       {% endif %}
       {% else %}
-      <button class="tab-btn active" data-tab="kiosk">1. Request Queue Number</button>
+      <button class="tab-btn active" data-tab="kiosk">1. My Enrollment &amp; Queue</button>
       <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
       {% endif %}
     </div>
@@ -70,12 +70,96 @@
     <div id="toast" class="toast hidden"></div>
 
     {% if not is_staff %}
-    <!-- REQUEST QUEUE NUMBER (GUESTS & STUDENTS) -->
+    <!-- STUDENT ENROLLMENT TRACKER (LOCKED AFTER ENROLLING) + REQUEST FORM -->
     <section id="tab-kiosk" class="tab-panel active">
-      <div class="grid-2">
+
+      <!-- LOCKED ENROLLMENT TRACKER (VISIBLE ONCE STUDENT ENROLLS) -->
+      <div id="my-enrollment-section" class="hidden mb-16">
+        <div class="card highlight-card">
+          <div class="card-header wrap-header">
+            <div>
+              <h2>My Enrollment Status &amp; Requirements Tracker</h2>
+              <p class="subtext">Enrollment is fixed to your account. Wait here or check your Gmail for Registrar updates.</p>
+            </div>
+            <div class="btn-group">
+              <span class="pill pill-blue" id="tracker-lock-badge">🔒 Enrollment Locked</span>
+              <span id="tracker-status-pill"></span>
+            </div>
+          </div>
+
+          <div id="tracker-turn-alert" class="turn-alert hidden"></div>
+
+          <div class="grid-2 mt-12">
+            <!-- Left: Ticket Slip + Editable Follow-Up Gmail -->
+            <div>
+              <div class="ticket-card">
+                <div class="ticket-q" id="tracker-q-num">Q-0000</div>
+                <div class="ticket-ref">Reference: <code id="tracker-ref-num">REF-0000</code></div>
+                <div id="tracker-wait-badge-wrap"></div>
+                <div><span class="ticket-verify-code" id="tracker-verify-code"></span></div>
+                <div class="ticket-barcode" id="tracker-barcode"></div>
+                <div class="ticket-details" id="tracker-meta-grid"></div>
+                <div class="mt-12 no-print">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save Ticket Slip</button>
+                </div>
+              </div>
+
+              <!-- Editable Follow-Up Gmail -->
+              <div class="info-section-box mt-12">
+                <label for="tracker-followup-email-input" style="font-size:0.84rem;font-weight:700;display:block;">
+                  Gmail for Enrollment Updates / Follow-Up
+                </label>
+                <div class="inline-form">
+                  <input type="email" id="tracker-followup-email-input" placeholder="e.g., yourname@gmail.com" />
+                  <button type="button" id="tracker-save-email-btn" class="btn btn-secondary btn-sm">Update Gmail</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Remarks, Checklist, Follow-Up Upload & Notifications -->
+            <div class="form-stack">
+              <div id="tracker-remarks-box" class="info-section-box hidden"></div>
+
+              <div class="info-section-box">
+                <h4>Requirements Checklist Status</h4>
+                <div id="tracker-checklist" class="tracker-checklist mt-12"></div>
+              </div>
+
+              <!-- In-App Follow-Up Upload (Visible when missing docs or Needs Follow-Up) -->
+              <div id="tracker-followup-upload-card" class="photo-upload-box hidden">
+                <strong style="font-size:0.88rem;color:var(--navy-dark);">Upload Follow-Up / Missing Requirement</strong>
+                <p class="subtext">Upload a photo of your missing document so the Registrar can verify it without re-queuing.</p>
+                <form id="tracker-followup-form" class="form-stack mt-12">
+                  <input type="text" id="tracker-followup-doc-label" placeholder="Document name (e.g., Form 138 / Good Moral)" required />
+                  <input type="file" id="tracker-followup-photo" accept="image/png, image/jpeg, image/webp, image/gif" required />
+                  <button type="submit" id="tracker-followup-btn" class="btn btn-primary btn-sm">Upload Follow-Up Photo</button>
+                </form>
+              </div>
+
+              <div id="tracker-photos-gallery" class="info-section-box hidden"></div>
+
+              <div class="info-section-box">
+                <h4>Gmail &amp; Registrar Notifications</h4>
+                <div id="tracker-notifications-list" class="notif-list mt-12"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+          <div class="btn-group" style="justify-content: space-between;">
+            <span class="subtext">Need another Registrar document (like COR/COG or TOR)?</span>
+            <button type="button" id="toggle-other-service-btn" class="btn btn-outline btn-sm">
+              Request Other Service (COR / TOR / Inquiry)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- REQUEST QUEUE NUMBER CARD -->
+      <div id="kiosk-request-grid" class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h2>Request a Queue Number</h2>
+            <h2 id="kiosk-form-title">Request a Queue Number</h2>
             <span class="pill pill-blue">Online Queue Form</span>
           </div>
           <form id="request-form" class="form-stack" novalidate>
@@ -103,16 +187,30 @@
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="student_name">Student Full Name * (Letters only, no numbers)</label>
-              <input
-                type="text"
-                id="student_name"
-                value="{{ user.full_name if user and user.role == 'student' else '' }}"
-                placeholder="e.g., Dela Cruz, Jose R."
-                required
-              />
-              <small class="field-error" id="err-student_name"></small>
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="student_name">Student Full Name * (Letters only, no numbers)</label>
+                <input
+                  type="text"
+                  id="student_name"
+                  value="{{ user.full_name if user and user.role == 'student' else '' }}"
+                  placeholder="e.g., Dela Cruz, Jose R."
+                  required
+                />
+                <small class="field-error" id="err-student_name"></small>
+              </div>
+
+              <div class="form-group">
+                <label for="followup_email">Gmail for Follow-Up Updates *</label>
+                <input
+                  type="email"
+                  id="followup_email"
+                  value="{{ user.email if user else '' }}"
+                  placeholder="e.g., juan@gmail.com"
+                  required
+                />
+                <small class="field-error" id="err-followup_email"></small>
+              </div>
             </div>
 
             <div class="form-group">
@@ -226,7 +324,7 @@
                 <label class="consent-check">
                   <input type="checkbox" id="cmdi_allow_incomplete" />
                   <span>
-                    <strong>May Kulang / To Follow:</strong> May kulang pa akong dokumento pero ipapasa ko sa counter for Registrar evaluation (makikita ng Registrar ang kulang ko).
+                    <strong>May Kulang / To Follow:</strong> May kulang pa akong dokumento pero ipapasa ko sa counter for Registrar evaluation (makikita ng Registrar at ise-send sa Gmail ang follow-up).
                   </span>
                 </label>
               </div>
@@ -303,11 +401,11 @@
             <span class="pill pill-green">Instant Slip</span>
           </div>
           <div id="ticket-preview" class="ticket-empty">
-            <p>Fill out the form on the left to get your queue number, reference code, verification barcode, and estimated waiting time.</p>
+            <p>Fill out the form on the left to get your queue number, reference code, verification barcode, and Gmail confirmation.</p>
             <div class="mini-info">
               <div><strong>Regular Lane:</strong> First Come, First Served (FIFO Queue)</div>
               <div><strong>Priority Lane:</strong> Served first based on priority level</div>
-              <div><strong>Fast Lookup:</strong> Saved for instant search by Queue # or ID</div>
+              <div><strong>Gmail Alerts:</strong> Updates &amp; missing requirements sent to your Gmail</div>
             </div>
           </div>
 
@@ -362,6 +460,7 @@
         <div class="stat-box"><span class="stat-label">Total Requests</span><strong class="stat-val" id="stat-total">0</strong></div>
         <div class="stat-box"><span class="stat-label">Waiting</span><strong class="stat-val text-blue" id="stat-waiting">0</strong></div>
         <div class="stat-box"><span class="stat-label">Being Served</span><strong class="stat-val text-amber" id="stat-serving">0</strong></div>
+        <div class="stat-box"><span class="stat-label">Needs Follow-Up</span><strong class="stat-val text-red" id="stat-followup">0</strong></div>
         <div class="stat-box"><span class="stat-label">Completed</span><strong class="stat-val text-green" id="stat-completed">0</strong></div>
         <div class="stat-box"><span class="stat-label">Cancelled</span><strong class="stat-val text-red" id="stat-cancelled">0</strong></div>
       </div>
@@ -417,13 +516,14 @@
         <div class="card-header wrap-header">
           <div>
             <h2>All Queue Records &amp; History</h2>
-            <p class="subtext">Sorted using custom <strong>Merge Sort (O(n log n))</strong> • Click <strong>Check Info</strong> to inspect enrollment, concerns, missing docs &amp; photo</p>
+            <p class="subtext">Sorted using custom <strong>Merge Sort (O(n log n))</strong> • Click <strong>Check Info</strong> to verify requirements, flag missing docs &amp; notify Gmail</p>
           </div>
           <div class="filter-bar">
             <select id="filter-status">
               <option value="ALL">All Statuses</option>
               <option value="Waiting">Waiting</option>
               <option value="Currently Being Served">Currently Being Served</option>
+              <option value="Needs Follow-Up">Needs Follow-Up</option>
               <option value="Completed">Completed</option>
               <option value="Cancelled">Cancelled</option>
             </select>
@@ -608,7 +708,7 @@
     </div>
   </div>
 
-  <!-- CHECK INFO MODAL -->
+  <!-- CHECK INFO & REQUIREMENT VERIFICATION MODAL -->
   <div id="check-info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="check-info-title">
     <div class="modal-card">
       <div class="modal-header">

@@ -1,8 +1,9 @@
 """
 database.py
-Persistent SQLite Storage Layer for EnrollEase (Transactions + Users).
+Persistent SQLite Storage Layer for EnrollEase (Transactions + Users + Notifications).
 """
 
+import json
 import os
 import sqlite3
 from datetime import datetime
@@ -18,6 +19,30 @@ def get_connection(db_path: str = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _parse_json_list(raw_val: Any) -> List[Any]:
+    if isinstance(raw_val, list):
+        return raw_val
+    if not raw_val:
+        return []
+    try:
+        parsed = json.loads(raw_val)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _row_to_tx(row: sqlite3.Row) -> Dict[str, Any]:
+    item = dict(row)
+    item.setdefault("window_name", "")
+    item["user_id"] = item.get("user_id")
+    item["followup_email"] = item.get("followup_email") or ""
+    item["admin_remarks"] = item.get("admin_remarks") or ""
+    item["verified_docs"] = _parse_json_list(item.get("verified_docs"))
+    item["missing_docs"] = _parse_json_list(item.get("missing_docs"))
+    item["followup_photos"] = _parse_json_list(item.get("followup_photos"))
+    return item
 
 
 def init_db(db_path: str = DB_PATH) -> None:
@@ -37,6 +62,12 @@ def init_db(db_path: str = DB_PATH) -> None:
                 notes TEXT DEFAULT '',
                 status TEXT NOT NULL,
                 window_name TEXT DEFAULT '',
+                user_id INTEGER DEFAULT NULL,
+                followup_email TEXT DEFAULT '',
+                verified_docs TEXT DEFAULT '[]',
+                missing_docs TEXT DEFAULT '[]',
+                admin_remarks TEXT DEFAULT '',
+                followup_photos TEXT DEFAULT '[]',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -58,11 +89,36 @@ def init_db(db_path: str = DB_PATH) -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER DEFAULT NULL,
+                reference_number TEXT NOT NULL,
+                recipient_email TEXT DEFAULT '',
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                missing_docs TEXT DEFAULT '[]',
+                email_sent INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         # Safe migrations for existing enrollease.db files
         tx_cols = {row["name"] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()}
-        if "window_name" not in tx_cols:
-            conn.execute("ALTER TABLE transactions ADD COLUMN window_name TEXT DEFAULT ''")
+        migrations = [
+            ("window_name", "TEXT DEFAULT ''"),
+            ("user_id", "INTEGER DEFAULT NULL"),
+            ("followup_email", "TEXT DEFAULT ''"),
+            ("verified_docs", "TEXT DEFAULT '[]'"),
+            ("missing_docs", "TEXT DEFAULT '[]'"),
+            ("admin_remarks", "TEXT DEFAULT ''"),
+            ("followup_photos", "TEXT DEFAULT '[]'"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in tx_cols:
+                conn.execute(f"ALTER TABLE transactions ADD COLUMN {col_name} {col_def}")
 
         user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "last_login" not in user_cols:
@@ -76,12 +132,7 @@ def fetch_all_transactions(db_path: str = DB_PATH) -> List[Dict[str, Any]]:
         rows = conn.execute(
             "SELECT * FROM transactions ORDER BY arrival_seq ASC"
         ).fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            item.setdefault("window_name", "")
-            result.append(item)
-        return result
+        return [_row_to_tx(row) for row in rows]
 
 
 def get_next_arrival_seq(db_path: str = DB_PATH) -> int:
@@ -99,8 +150,10 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
             INSERT INTO transactions (
                 arrival_seq, queue_number, reference_number, student_id,
                 student_name, transaction_type, priority_level, priority_label,
-                notes, status, window_name, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                notes, status, window_name, user_id, followup_email,
+                verified_docs, missing_docs, admin_remarks, followup_photos,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["arrival_seq"],
@@ -114,6 +167,12 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
                 record["notes"],
                 record["status"],
                 record.get("window_name", ""),
+                record.get("user_id"),
+                record.get("followup_email", ""),
+                json.dumps(record.get("verified_docs", []), ensure_ascii=False),
+                json.dumps(record.get("missing_docs", []), ensure_ascii=False),
+                record.get("admin_remarks", ""),
+                json.dumps(record.get("followup_photos", []), ensure_ascii=False),
                 record["created_at"],
                 record["updated_at"],
             ),
@@ -152,10 +211,158 @@ def update_transaction_status(
         return cur.rowcount > 0
 
 
+def update_transaction_verification(
+    reference_number: str,
+    new_status: str,
+    verified_docs: List[str],
+    missing_docs: List[str],
+    admin_remarks: str,
+    updated_at: Optional[str] = None,
+    db_path: str = DB_PATH,
+) -> bool:
+    timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE transactions
+            SET status = ?, verified_docs = ?, missing_docs = ?, admin_remarks = ?, updated_at = ?
+            WHERE reference_number = ?
+            """,
+            (
+                new_status,
+                json.dumps(verified_docs, ensure_ascii=False),
+                json.dumps(missing_docs, ensure_ascii=False),
+                admin_remarks,
+                timestamp,
+                reference_number,
+            ),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def update_transaction_followup_email(
+    reference_number: str,
+    followup_email: str,
+    updated_at: Optional[str] = None,
+    db_path: str = DB_PATH,
+) -> bool:
+    timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE transactions
+            SET followup_email = ?, updated_at = ?
+            WHERE reference_number = ?
+            """,
+            (followup_email, timestamp, reference_number),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def update_transaction_followup_photos(
+    reference_number: str,
+    followup_photos: List[Dict[str, str]],
+    updated_at: Optional[str] = None,
+    db_path: str = DB_PATH,
+) -> bool:
+    timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE transactions
+            SET followup_photos = ?, updated_at = ?
+            WHERE reference_number = ?
+            """,
+            (json.dumps(followup_photos, ensure_ascii=False), timestamp, reference_number),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def clear_all_transactions(db_path: str = DB_PATH) -> None:
     with get_connection(db_path) as conn:
         conn.execute("DELETE FROM transactions")
+        conn.execute("DELETE FROM notifications")
         conn.commit()
+
+
+def insert_notification(
+    user_id: Optional[int],
+    reference_number: str,
+    recipient_email: str,
+    title: str,
+    message: str,
+    missing_docs: Optional[List[str]] = None,
+    email_sent: bool = False,
+    db_path: str = DB_PATH,
+) -> Dict[str, Any]:
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    docs_json = json.dumps(missing_docs or [], ensure_ascii=False)
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO notifications (
+                user_id, reference_number, recipient_email,
+                title, message, missing_docs, email_sent, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                reference_number,
+                recipient_email,
+                title,
+                message,
+                docs_json,
+                1 if email_sent else 0,
+                now_str,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM notifications WHERE id = ?", (cur.lastrowid,)).fetchone()
+        item = dict(row)
+        item["missing_docs"] = _parse_json_list(item.get("missing_docs"))
+        item["email_sent"] = bool(item.get("email_sent"))
+        return item
+
+
+def fetch_notifications_for_user(
+    user_id: Optional[int] = None,
+    reference_number: Optional[str] = None,
+    limit: int = 15,
+    db_path: str = DB_PATH,
+) -> List[Dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        if user_id is not None and reference_number:
+            rows = conn.execute(
+                """
+                SELECT * FROM notifications
+                WHERE user_id = ? OR reference_number = ?
+                ORDER BY id DESC LIMIT ?
+                """,
+                (user_id, reference_number, limit),
+            ).fetchall()
+        elif user_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
+            ).fetchall()
+        elif reference_number:
+            rows = conn.execute(
+                "SELECT * FROM notifications WHERE reference_number = ? ORDER BY id DESC LIMIT ?",
+                (reference_number, limit),
+            ).fetchall()
+        else:
+            return []
+
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["missing_docs"] = _parse_json_list(item.get("missing_docs"))
+            item["email_sent"] = bool(item.get("email_sent"))
+            result.append(item)
+        return result
 
 
 def get_user_by_email(email: str, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
