@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — EnrollEase</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body class="auth-body page-fade">
+  <!-- ANIMATED FLOATING BACKGROUND ORBS -->
+  <div class="auth-bg-orbs" aria-hidden="true">
+    <div class="auth-orb auth-orb-1"></div>
+    <div class="auth-orb auth-orb-2"></div>
+  </div>
+
+  <!-- SPLASH SCREEN INTRO -->
+  <div id="splash-screen" class="splash-screen">
+    <div class="splash-content">
+      <div class="splash-logo">EE</div>
+      <h1 class="splash-title">EnrollEase</h1>
+      <p class="splash-sub">CMDI Student Enrollment &amp; Registrar Queue System</p>
+      <div class="splash-loader">
+        <div class="splash-loader-bar"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="auth-wrapper">
+    <div class="auth-brand">
+      <div class="brand-logo auth-logo">EE</div>
+      <div>
+        <h1>EnrollEase</h1>
+        <p>CMDI Student Enrollment &amp; Registrar Queue System</p>
+      </div>
+    </div>
+
+    <div class="card auth-card">
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab-btn active" data-auth-tab="student">Student</button>
+        <button type="button" class="auth-tab-btn" data-auth-tab="admin">Admin</button>
+        <button type="button" class="auth-tab-btn" data-auth-tab="signup">Sign Up</button>
+      </div>
+
+      <div id="auth-error" class="auth-alert {% if not error %}hidden{% endif %}">
+        {{ error }}
+      </div>
+
+      <!-- 1. STUDENT SIGN IN -->
+      <div id="student-panel" class="form-stack auth-panel active">
+        <form id="student-signin-form" class="form-stack" novalidate>
+          <div class="form-group">
+            <label for="signin-email">Student Email Address *</label>
+            <input type="email" id="signin-email" placeholder="e.g., juan@student.edu" required />
+            <small class="field-error" id="err-signin-email"></small>
+          </div>
+
+          <div class="form-group">
+            <label for="signin-password">Password *</label>
+            <input type="password" id="signin-password" placeholder="Enter your password" required />
+            <small class="field-error" id="err-signin-password"></small>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg">Sign In as Student</button>
+        </form>
+
+        <div class="auth-divider"><span>OR</span></div>
+
+        <a href="/auth/google" id="google-login-link" class="google-btn">
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </a>
+      </div>
+
+      <!-- 2. ADMIN / STAFF PORTAL -->
+      <div id="admin-panel" class="form-stack auth-panel">
+        <div class="demo-account-box">
+          <strong>Admin &amp; Registrar Portal</strong><br />
+          Enter your access code (<code>admin@123</code> or <code>registrar@123</code>)
+        </div>
+
+        <form id="admin-code-form" class="form-stack" novalidate>
+          <div class="form-group">
+            <label for="admin-access-code">Admin / Staff Access Code *</label>
+            <div class="inline-form" style="margin-top: 0;">
+              <input type="password" id="admin-access-code" placeholder="Enter access code (e.g., admin@123)" required />
+              <button type="button" id="toggle-code-btn" class="btn btn-secondary">Show</button>
+            </div>
+            <small class="field-error" id="err-admin-code"></small>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg">Access Admin / Staff Portal</button>
+        </form>
+
+        <div class="auth-divider"><span>OR CUSTOM STAFF ACCOUNT</span></div>
+
+        <button type="button" id="toggle-staff-email-btn" class="btn btn-outline">
+          Sign in with Staff Email &amp; Password
+        </button>
+
+        <form id="staff-email-form" class="form-stack hidden" novalidate>
+          <div class="form-group">
+            <label for="staff-email">Staff / Admin Email *</label>
+            <input type="email" id="staff-email" placeholder="e.g., staff@enrollease.edu" required />
+            <small class="field-error" id="err-staff-email"></small>
+          </div>
+          <div class="form-group">
+            <label for="staff-password">Password *</label>
+            <input type="password" id="staff-password" placeholder="Enter password" required />
+            <small class="field-error" id="err-staff-password"></small>
+          </div>
+          <button type="submit" class="btn btn-primary">Sign In with Staff Email</button>
+        </form>
+      </div>
+
+      <!-- 3. STUDENT SIGN UP (WITH STRICT VALIDATION) -->
+      <form id="signup-form" class="form-stack auth-panel" novalidate>
+        <div class="demo-account-box">
+          For <strong>Students</strong> only. Name must not contain numbers; Student ID must include digits.
+        </div>
+
+        <div class="form-group">
+          <label for="signup-name">Full Name * (Letters only)</label>
+          <input type="text" id="signup-name" placeholder="e.g., Dela Cruz, Jose R." required />
+          <small class="field-error" id="err-signup-name"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="signup-student-id">Student ID * (e.g., 2025-00410)</label>
+          <input type="text" id="signup-student-id" placeholder="e.g., 2025-00410" required />
+          <small class="field-error" id="err-signup-student-id"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="signup-email">Email Address *</label>
+          <input type="email" id="signup-email" placeholder="e.g., jose@student.edu" required />
+          <small class="field-error" id="err-signup-email"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="signup-password">Password * (min. 6 characters)</label>
+          <input type="password" id="signup-password" placeholder="Create a password" minlength="6" required />
+          <small class="field-error" id="err-signup-password"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="signup-confirm">Confirm Password *</label>
+          <input type="password" id="signup-confirm" placeholder="Re-enter password" minlength="6" required />
+          <small class="field-error" id="err-signup-confirm"></small>
+        </div>
+
+        <label class="consent-check">
+          <input type="checkbox" id="signup-consent" required />
+          <span>
+            I agree to the <a href="/privacy" target="_blank">Privacy Policy</a> (RA 10173) and consent to the processing of my queue information.
+          </span>
+        </label>
+
+        <button type="submit" class="btn btn-primary btn-lg">Create Student Account</button>
+      </form>
+
+      <p class="auth-privacy-note">
+        By continuing, you acknowledge our <a href="/privacy">Privacy Policy</a> and <a href="/about">System Scope</a>.
+      </p>
+    </div>
+
+    <div class="auth-footer">
+      <a href="/about">About EnrollEase</a>
+      <span>•</span>
+      <a href="/privacy">Privacy Policy</a>
+      <span>•</span>
+      <span>AY 2026–2027</span>
+    </div>
+  </div>
+
+  <script>
+    window.addEventListener("load", () => {
+      const splash = document.getElementById("splash-screen");
+      setTimeout(() => splash.classList.add("splash-hide"), 1050);
+    });
+
+    function navigateWithFade(url) {
+      document.body.classList.add("page-leaving");
+      setTimeout(() => { window.location.href = url; }, 280);
+    }
+
+    // Click Ripple Animation on Buttons & Tabs
+    document.addEventListener("pointerdown", (e) => {
+      const target = e.target.closest(".btn, .auth-tab-btn, .google-btn");
+      if (!target || target.disabled) return;
+      const rect = target.getBoundingClientRect();
+      const size = Math.max(rect.width, rect.height);
+      const wave = document.createElement("span");
+      wave.className = "ripple-wave";
+      wave.style.width = `${size}px`;
+      wave.style.height = `${size}px`;
+      wave.style.left = `${e.clientX - rect.left - size / 2}px`;
+      wave.style.top = `${e.clientY - rect.top - size / 2}px`;
+      target.appendChild(wave);
+      setTimeout(() => wave.remove(), 580);
+    });
+
+    const googleLink = document.getElementById("google-login-link");
+    if (googleLink) {
+      googleLink.addEventListener("click", (e) => {
+        e.preventDefault();
+        navigateWithFade(googleLink.getAttribute("href"));
+      });
+    }
+
+    const errorBox = document.getElementById("auth-error");
+    function showAuthError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove("hidden");
+    }
+    function clearAuthError() {
+      errorBox.textContent = "";
+      errorBox.classList.add("hidden");
+    }
+
+    // Strict Field Validation Helpers
+    function setFieldError(inputId, errId, msg) {
+      const input = document.getElementById(inputId);
+      const errEl = document.getElementById(errId);
+      if (input) {
+        input.classList.remove("input-invalid");
+        if (msg) {
+          void input.offsetWidth; // trigger shake replay
+          input.classList.add("input-invalid");
+        }
+      }
+      if (errEl) errEl.textContent = msg || "";
+      return !msg;
+    }
+
+    function isValidHumanName(val) {
+      const s = val.trim();
+      if (s.length < 3) return "Full name must be at least 3 characters.";
+      if (/\d/.test(s)) return "Full name must NOT contain numbers.";
+      if (!/^[A-Za-zÀ-ÿÑñ\s.,'-]+$/.test(s)) return "Only letters, spaces, commas, periods, and hyphens are allowed.";
+      if ((s.match(/[A-Za-zÀ-ÿÑñ]/g) || []).length < 2) return "Please enter a valid full name.";
+      return "";
+    }
+
+    function isValidStudentId(val) {
+      const s = val.trim();
+      if (s.length < 4 || s.length > 20) return "Student ID must be 4–20 characters (e.g., 2025-00410).";
+      if (!/^[A-Za-z0-9-]+$/.test(s)) return "Only letters, numbers, and hyphens (-) are allowed.";
+      if ((s.match(/\d/g) || []).length < 4) return "Student ID must contain at least 4 digits (e.g., 2025-00410).";
+      return "";
+    }
+
+    function isValidEmail(val) {
+      const s = val.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s)) return "Please enter a valid email address.";
+      return "";
+    }
+
+    // Live error clearing on input
+    [
+      ["signin-email", "err-signin-email"],
+      ["signin-password", "err-signin-password"],
+      ["admin-access-code", "err-admin-code"],
+      ["staff-email", "err-staff-email"],
+      ["staff-password", "err-staff-password"],
+      ["signup-name", "err-signup-name"],
+      ["signup-student-id", "err-signup-student-id"],
+      ["signup-email", "err-signup-email"],
+      ["signup-password", "err-signup-password"],
+      ["signup-confirm", "err-signup-confirm"],
+    ].forEach(([inId, erId]) => {
+      const el = document.getElementById(inId);
+      if (el) el.addEventListener("input", () => setFieldError(inId, erId, ""));
+    });
+
+    // 3-Tab Switcher
+    const TAB_PANEL_MAP = { student: "student-panel", admin: "admin-panel", signup: "signup-form" };
+    let authTabTimer = null;
+    document.querySelectorAll(".auth-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.classList.contains("active")) return;
+        clearAuthError();
+
+        document.querySelectorAll(".auth-tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+
+        const currentPanel = document.querySelector(".auth-panel.active");
+        const nextPanel = document.getElementById(TAB_PANEL_MAP[btn.dataset.authTab]);
+
+        if (authTabTimer) clearTimeout(authTabTimer);
+        document.querySelectorAll(".auth-panel").forEach((p) => p.classList.remove("fading-out"));
+
+        if (currentPanel && currentPanel !== nextPanel) {
+          currentPanel.classList.remove("active");
+          currentPanel.classList.add("fading-out");
+          authTabTimer = setTimeout(() => {
+            currentPanel.classList.remove("fading-out");
+            if (nextPanel) nextPanel.classList.add("active");
+          }, 180);
+        } else if (nextPanel) {
+          nextPanel.classList.add("active");
+        }
+      });
+    });
+
+    const toggleCodeBtn = document.getElementById("toggle-code-btn");
+    const accessCodeInput = document.getElementById("admin-access-code");
+    if (toggleCodeBtn && accessCodeInput) {
+      toggleCodeBtn.addEventListener("click", () => {
+        const isHidden = accessCodeInput.type === "password";
+        accessCodeInput.type = isHidden ? "text" : "password";
+        toggleCodeBtn.textContent = isHidden ? "Hide" : "Show";
+      });
+    }
+
+    const toggleStaffEmailBtn = document.getElementById("toggle-staff-email-btn");
+    const staffEmailForm = document.getElementById("staff-email-form");
+    if (toggleStaffEmailBtn && staffEmailForm) {
+      toggleStaffEmailBtn.addEventListener("click", () => staffEmailForm.classList.toggle("hidden"));
+    }
+
+    async function performLogin(email, password) {
+      const res = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showAuthError(data.error || "Sign in failed.");
+        return;
+      }
+      navigateWithFade(data.redirect || "/");
+    }
+
+    document.getElementById("student-signin-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAuthError();
+      const email = document.getElementById("signin-email").value.trim().toLowerCase();
+      const password = document.getElementById("signin-password").value;
+
+      const okEmail = setFieldError("signin-email", "err-signin-email", isValidEmail(email));
+      const okPass = setFieldError("signin-password", "err-signin-password", password ? "" : "Password is required.");
+      if (!okEmail || !okPass) return;
+
+      if (email === "admin@enrollease.edu" || email === "registrar@enrollease.edu") {
+        setFieldError("signin-email", "err-signin-email", "Use the Admin tab for staff access.");
+        showAuthError("Please use the 'Admin' tab to sign in with your access code.");
+        return;
+      }
+      await performLogin(email, password);
+    });
+
+    const ACCESS_CODE_MAP = {
+      "admin@123": { email: "admin@enrollease.edu", password: "admin123" },
+      "registrar@123": { email: "registrar@enrollease.edu", password: "registrar123" },
+    };
+
+    document.getElementById("admin-code-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAuthError();
+      const code = document.getElementById("admin-access-code").value.trim();
+      const matched = ACCESS_CODE_MAP[code];
+      if (!matched) {
+        setFieldError("admin-access-code", "err-admin-code", "Invalid access code. Use 'admin@123' or 'registrar@123'.");
+        return;
+      }
+      await performLogin(matched.email, matched.password);
+    });
+
+    document.getElementById("staff-email-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAuthError();
+      const email = document.getElementById("staff-email").value.trim();
+      const password = document.getElementById("staff-password").value;
+      const okEmail = setFieldError("staff-email", "err-staff-email", isValidEmail(email));
+      const okPass = setFieldError("staff-password", "err-staff-password", password ? "" : "Password is required.");
+      if (!okEmail || !okPass) return;
+      await performLogin(email, password);
+    });
+
+    document.getElementById("signup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAuthError();
+      const name = document.getElementById("signup-name").value;
+      const sid = document.getElementById("signup-student-id").value;
+      const email = document.getElementById("signup-email").value;
+      const pass = document.getElementById("signup-password").value;
+      const confirm = document.getElementById("signup-confirm").value;
+
+      const v1 = setFieldError("signup-name", "err-signup-name", isValidHumanName(name));
+      const v2 = setFieldError("signup-student-id", "err-signup-student-id", isValidStudentId(sid));
+      const v3 = setFieldError("signup-email", "err-signup-email", isValidEmail(email));
+      const v4 = setFieldError("signup-password", "err-signup-password", pass.length >= 6 ? "" : "Password must be at least 6 characters.");
+      const v5 = setFieldError("signup-confirm", "err-signup-confirm", pass === confirm ? "" : "Passwords do not match.");
+
+      if (!v1 || !v2 || !v3 || !v4 || !v5) {
+        showAuthError("Please fix the highlighted errors before creating your account.");
+        return;
+      }
+
+      if (!document.getElementById("signup-consent").checked) {
+        showAuthError("Please agree to the Privacy Policy before creating an account.");
+        return;
+      }
+
+      const res = await fetch("/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: name.trim(),
+          student_id: sid.trim().toUpperCase(),
+          email: email.trim(),
+          password: pass,
+          confirm_password: confirm,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showAuthError(data.error || "Could not create account.");
+        return;
+      }
+      navigateWithFade(data.redirect || "/");
+    });
+  </script>
+</body>
+</html>

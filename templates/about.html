@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>About — EnrollEase</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body class="page-fade">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">EE</div>
+        <div>
+          <h1>EnrollEase</h1>
+          <p>Student Enrollment &amp; Registrar Queue Management System</p>
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <a href="/privacy" class="btn-logout">Privacy Policy</a>
+        <a href="/" class="btn btn-primary">Back to System</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content info-page-main">
+    <div class="card highlight-card">
+      <div class="card-header wrap-header">
+        <div>
+          <h2>About EnrollEase</h2>
+          <p class="subtext">BSIS Second Year • Data Structures and Algorithms • Academic Year 2026–2027</p>
+        </div>
+        <span class="pill pill-blue">System Overview</span>
+      </div>
+
+      <p>
+        <strong>EnrollEase</strong> is a web-based Student Enrollment and Registrar Queue Management System
+        designed to eliminate long physical lines, overcrowded waiting areas, and delays during peak enrollment
+        periods and daily registrar transactions.
+      </p>
+
+      <div class="info-callout mt-16">
+        <strong>System Scope &amp; Limitation:</strong> EnrollEase focuses on organizing student service requests,
+        queue numbering, counter calling, and transaction tracking. It supports registrar workflow efficiency
+        and does not replace the institution's core student grading, enrollment ledger, or financial accounting systems.
+      </div>
+    </div>
+
+    <div class="grid-2 mt-16">
+      <div class="card">
+        <div class="card-header">
+          <h2>How Queueing Works</h2>
+          <span class="pill pill-amber">Transparent Rules</span>
+        </div>
+        <ul class="legal-list">
+          <li><strong>Regular Lane (FIFO Queue):</strong> Ordinary requests are served strictly in First-In, First-Out arrival order.</li>
+          <li><strong>Priority Lane (Binary Min-Heap):</strong> Priority 1 (PWD, Senior Citizen, Pregnant) and Priority 2 (Graduating / Urgent Clearance) are served ahead of regular requests, with arrival order breaking ties.</li>
+          <li><strong>Fast Record Search (Hash Table &amp; Binary Search):</strong> Enables instant lookup using Reference Number, Queue Number, or Student ID.</li>
+          <li><strong>Organized History (Merge Sort):</strong> Sorts transaction logs by date, queue number, service type, priority, or status for reporting.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Role-Based Access Control</h2>
+          <span class="pill pill-green">Security &amp; Accountability</span>
+        </div>
+        <ul class="legal-list">
+          <li><strong>Students:</strong> Request queue numbers online, check estimated waiting times, and monitor the live Now Serving Board.</li>
+          <li><strong>Registrar Staff:</strong> Call the next eligible student per counter window, search records, mark transactions Completed or Cancelled, and export CSV reports.</li>
+          <li><strong>System Administrator:</strong> Manages staff and user accounts, monitors system performance benchmarks, and resets queues when authorized.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card mt-16">
+      <div class="card-header">
+        <h2>Project Team &amp; Role Assignment</h2>
+        <span class="pill pill-blue">BSIS Development Team</span>
+      </div>
+      <div class="team-grid">
+        <div class="team-card">
+          <h3>Christopher Angielo J. Pamer</h3>
+          <span class="pill pill-blue">Architecture &amp; Docs</span>
+          <p class="subtext mt-12">
+            Project Planning and System Architecture<br />
+            Technical Documentation and Requirement Analysis
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Carlos Johntyler Pareja</h3>
+          <span class="pill pill-amber">DSA &amp; Backend</span>
+          <p class="subtext mt-12">
+            Data Structures and Algorithms Implementation<br />
+            Backend Application Logic and Performance Analysis
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Brix Baquiran</h3>
+          <span class="pill pill-green">UI/UX &amp; QA</span>
+          <p class="subtext mt-12">
+            User Interface (UI/UX) Development<br />
+            System Testing, Integration, and Debugging
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="card mt-16">
+      <div class="card-header">
+        <h2>Technology Stack &amp; Development Tools</h2>
+        <span class="pill pill-green">From Project Proposal</span>
+      </div>
+      <div class="team-grid">
+        <div class="team-card">
+          <h3>Python</h3>
+          <span class="pill pill-blue">Programming Language</span>
+          <p class="subtext mt-12">
+            Core Data Structures &amp; Algorithms (FIFO Queue, Hash Table, Binary Min-Heap, Merge Sort, Binary Search) and backend logic.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Flask</h3>
+          <span class="pill pill-blue">Backend Framework</span>
+          <p class="subtext mt-12">
+            Handles web routes, authentication sessions, REST API endpoints, and communication between UI and database.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>HTML, CSS &amp; JavaScript</h3>
+          <span class="pill pill-amber">Frontend Technologies</span>
+          <p class="subtext mt-12">
+            Responsive web interface compatible with smartphones, tablets, and desktop browsers with real-time updates.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>SQLite / PostgreSQL</h3>
+          <span class="pill pill-green">Database Storage</span>
+          <p class="subtext mt-12">
+            Persistent storage for student queue tickets, transaction histories, timestamps, and user accounts.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Python unittest</h3>
+          <span class="pill pill-green">Testing Tool</span>
+          <p class="subtext mt-12">
+            Verifies FIFO ordering, Hash Table lookups/resizing, Min-Heap priorities, Merge Sort, Binary Search, and scheduler edge cases.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Git &amp; GitHub</h3>
+          <span class="pill pill-amber">Version Control</span>
+          <p class="subtext mt-12">
+            Tracks source code changes, manages commit history, and supports team collaboration.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Visual Studio Code</h3>
+          <span class="pill pill-blue">Development Environment</span>
+          <p class="subtext mt-12">
+            Primary code editor used for writing, organizing, running, and debugging the system.
+          </p>
+        </div>
+
+        <div class="team-card">
+          <h3>Render</h3>
+          <span class="pill pill-amber">Cloud Hosting</span>
+          <p class="subtext mt-12">
+            Target cloud hosting platform for remote browser access via a live web URL.
+          </p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span><strong>EnrollEase</strong> • BSIS 2nd Year • AY 2026–2027</span>
+      <span class="footer-links">
+        <a href="/about">About</a> •
+        <a href="/privacy">Privacy Policy</a> •
+        <a href="/">Home</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>
