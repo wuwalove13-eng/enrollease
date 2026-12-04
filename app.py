@@ -14,6 +14,7 @@ import random
 import smtplib
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
@@ -141,7 +142,7 @@ scheduler = PriorityScheduler(priority_heap, fifo_queue, hash_by_ref)
 
 
 # ==============================================================================
-# EMAIL NOTIFICATION HELPER (HTTPS FOR RENDER + SMTP FALLBACK FOR LOCAL)
+# EMAIL NOTIFICATION HELPER (APPS SCRIPT + SMTP + BREVO WITH FALLBACK)
 # ==============================================================================
 def _http_post_json(url: str, payload: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
     body = json.dumps(payload).encode("utf-8")
@@ -149,8 +150,20 @@ def _http_post_json(url: str, payload: Dict[str, Any], headers: Optional[Dict[st
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
-    with urllib.request.urlopen(req, timeout=8) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         return resp.status, resp.read().decode("utf-8", errors="ignore")
+
+
+def _resolve_recipient_email(record: Dict[str, Any]) -> str:
+    email = str(record.get("followup_email", "") or "").strip().lower()
+    if email and "@" in email:
+        return email
+    uid = record.get("user_id")
+    if uid:
+        u = get_user_by_id(uid)
+        if u and u.get("email"):
+            return str(u["email"]).strip().lower()
+    return ""
 
 
 def _send_gmail_notification(
@@ -162,14 +175,17 @@ def _send_gmail_notification(
     badge_text: str = "EnrollEase Update",
     badge_color: str = "#0a2472",
 ) -> Tuple[bool, str]:
-    recipient = str(to_email or "").strip()
+    recipient = str(to_email or "").strip().lower()
     if not recipient or "@" not in recipient:
         return False, "No valid follow-up Gmail provided."
 
     missing_list = missing_docs or []
     safe_headline = html_lib.escape(headline)
     safe_badge = html_lib.escape(badge_text)
-    lines_html = "".join(f"<p style='margin:6px 0;color:#1e293b;font-size:14px;'>{html_lib.escape(line)}</p>" for line in body_lines)
+    lines_html = "".join(
+        f"<p style='margin:6px 0;color:#1e293b;font-size:14px;'>{html_lib.escape(line)}</p>"
+        for line in body_lines
+    )
 
     missing_html = ""
     if missing_list:
@@ -184,8 +200,8 @@ def _send_gmail_notification(
     html_body = f"""
     <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px;">
       <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e6f0;">
-        <div style="background:linear-gradient(135deg,#061647,#0a2472);padding:18px 22px;color:#ffffff;border-bottom:3px solid #f5821f;">
-          <div style="font-size:18px;font-weight:bold;">EnrollEase — CMDI Registrar</div>
+        <div style="background-color:#0a2472;background:linear-gradient(135deg,#061647,#0a2472);padding:18px 22px;color:#ffffff;border-bottom:3px solid #f5821f;">
+          <div style="font-size:18px;font-weight:bold;color:#ffffff;">EnrollEase — CMDI Registrar</div>
           <div style="font-size:12px;color:#fde68a;margin-top:2px;">Student Enrollment &amp; Queue Management System</div>
         </div>
         <div style="padding:22px;">
@@ -210,64 +226,107 @@ def _send_gmail_notification(
         plain_lines.extend([f"- {m}" for m in missing_list])
     plain_body = "\n".join(plain_lines)
 
-    # 1. Google Apps Script Web App (HTTPS - works on Render Free Tier & sends via your Gmail)
+    errors: List[str] = []
+
+    # 1. Google Apps Script Web App
     webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
     if webhook_url:
         try:
-            status, _ = _http_post_json(
+            status, resp_body = _http_post_json(
                 webhook_url,
                 {
                     "to": recipient,
+                    "recipient": recipient,
                     "subject": subject,
                     "html": html_body,
                     "text": plain_body,
                 },
             )
-            if 200 <= status < 300:
-                return True, f"Sent to {recipient} via Gmail"
+            trimmed = resp_body.strip()
+            if trimmed.lower().startswith("<") or "servicelogin" in trimmed.lower():
+                errors.append(
+                    "Gmail webhook returned HTML/login page (deploy Apps Script with 'Who has access: Anyone')."
+                )
+            elif 200 <= status < 300:
+                try:
+                    parsed = json.loads(trimmed) if trimmed else {}
+                except Exception:
+                    parsed = {}
+                if isinstance(parsed, dict) and (
+                    parsed.get("ok") is False or parsed.get("success") is False or parsed.get("error")
+                ):
+                    errors.append(f"Gmail webhook error: {parsed.get('error') or trimmed}")
+                else:
+                    return True, f"Sent to {recipient} via Gmail"
+            else:
+                errors.append(f"Gmail webhook HTTP {status}: {trimmed[:180]}")
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            errors.append(f"Gmail webhook HTTP {exc.code}: {err_body[:180]}")
         except Exception as exc:
-            return False, f"Gmail webhook error: {exc}"
+            errors.append(f"Gmail webhook error: {exc}")
 
-    # 2. Brevo HTTP API (HTTPS - works on Render Free Tier)
-    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
-    if brevo_key:
-        sender_email = os.environ.get("BREVO_SENDER_EMAIL", os.environ.get("SMTP_EMAIL", "wuwalove13@gmail.com")).strip()
-        try:
-            status, _ = _http_post_json(
-                "https://api.brevo.com/v3/smtp/email",
-                {
-                    "sender": {"name": "EnrollEase CMDI", "email": sender_email},
-                    "to": [{"email": recipient}],
-                    "subject": subject,
-                    "htmlContent": html_body,
-                    "textContent": plain_body,
-                },
-                headers={"api-key": brevo_key},
-            )
-            if 200 <= status < 300:
-                return True, f"Sent to {recipient} via Brevo"
-        except Exception as exc:
-            return False, f"Brevo API error: {exc}"
-
-    # 3. Direct Gmail SMTP (for Local Testing on 127.0.0.1)
+    # 2. Direct Gmail SMTP
     smtp_email = os.environ.get("SMTP_EMAIL", "").strip()
     smtp_pass = os.environ.get("SMTP_APP_PASSWORD", "").strip()
     if smtp_email and smtp_pass:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = f"EnrollEase CMDI <{smtp_email}>"
+        msg["To"] = recipient
+        msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
         try:
-            msg = MIMEMultipart("alternative")
-            msg["Subject"] = subject
-            msg["From"] = f"EnrollEase CMDI <{smtp_email}>"
-            msg["To"] = recipient
-            msg.attach(MIMEText(plain_body, "plain", "utf-8"))
-            msg.attach(MIMEText(html_body, "html", "utf-8"))
             with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=6) as server:
                 server.login(smtp_email, smtp_pass)
                 server.sendmail(smtp_email, [recipient], msg.as_string())
             return True, f"Sent to {recipient} via Gmail SMTP"
-        except Exception as exc:
-            return False, f"SMTP error: {exc}"
+        except Exception:
+            try:
+                with smtplib.SMTP("smtp.gmail.com", 587, timeout=6) as server:
+                    server.ehlo()
+                    server.starttls()
+                    server.login(smtp_email, smtp_pass)
+                    server.sendmail(smtp_email, [recipient], msg.as_string())
+                return True, f"Sent to {recipient} via Gmail SMTP"
+            except Exception as exc:
+                errors.append(f"SMTP error: {exc}")
 
-    return False, "Saved in-app notification (set GMAIL_WEBHOOK_URL or BREVO_API_KEY for live Gmail delivery)"
+    # 3. Brevo HTTP API
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        sender_email = os.environ.get("BREVO_SENDER_EMAIL", smtp_email).strip()
+        if not sender_email:
+            errors.append("BREVO_SENDER_EMAIL is not set.")
+        else:
+            try:
+                status, resp_body = _http_post_json(
+                    "https://api.brevo.com/v3/smtp/email",
+                    {
+                        "sender": {"name": "EnrollEase CMDI", "email": sender_email},
+                        "replyTo": {"email": sender_email},
+                        "to": [{"email": recipient}],
+                        "subject": subject,
+                        "htmlContent": html_body,
+                        "textContent": plain_body,
+                    },
+                    headers={"api-key": brevo_key},
+                )
+                if 200 <= status < 300:
+                    return True, f"Sent to {recipient} via Brevo"
+                errors.append(f"Brevo HTTP {status}: {resp_body[:180]}")
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="ignore")
+                errors.append(f"Brevo HTTP {exc.code}: {err_body[:180]}")
+            except Exception as exc:
+                errors.append(f"Brevo API error: {exc}")
+
+    if errors:
+        detail = " | ".join(errors)
+        app.logger.warning("Email send failed for %s: %s", recipient, detail)
+        return False, detail
+
+    return False, "Saved in-app notification (set GMAIL_WEBHOOK_URL, SMTP_EMAIL/SMTP_APP_PASSWORD, or BREVO_API_KEY)"
 
 
 # ==============================================================================
@@ -416,7 +475,29 @@ def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
     return matches[0]
 
 
-# ==============================================================================
+def _mask_student_name(full_name: str) -> str:
+    parts = [p for p in str(full_name or "").strip().split() if p]
+    if not parts:
+        return "Student"
+    masked = []
+    for p in parts:
+        clean = p.strip(",")
+        masked.append(clean if len(clean) <= 1 else clean[0] + "*" * min(3, len(clean) - 1))
+    return " ".join(masked)
+
+
+def _public_board_item(rec: Dict[str, Any], viewer_user_id: int) -> Dict[str, Any]:
+    is_owner = rec.get("user_id") == viewer_user_id
+    display_name = f"You ({rec['student_name']})" if is_owner else _mask_student_name(rec["student_name"])
+    return {
+        "queue_number": rec["queue_number"],
+        "student_name": display_name,
+        "transaction_type": rec["transaction_type"],
+        "priority_level": rec["priority_level"],
+        "status": rec["status"],
+        "window_name": rec.get("window_name", ""),
+        "is_mine": is_owner,
+    }# ==============================================================================
 # AUTHENTICATION ROUTES
 # ==============================================================================
 @app.route("/login", methods=["GET"])
@@ -658,6 +739,12 @@ def api_get_state():
     key_func = valid_sort_keys.get(sort_by, valid_sort_keys["arrival_seq"])
     reverse = order.lower() == "desc"
     current_user = session["user"]
+    is_staff = current_user.get("role") in ("registrar", "admin")
+
+    try:
+        tx_limit = max(1, min(int(request.args.get("limit", 150)), 1000))
+    except (TypeError, ValueError):
+        tx_limit = 150
 
     with state_lock:
         all_records = hash_by_ref.values()
@@ -751,17 +838,38 @@ def api_get_state():
             else:
                 my_notifications = fetch_notifications_for_user(user_id=current_user["id"])
 
+    if is_staff:
+        transactions_payload = sorted_records[:tx_limit]
+        serving_payload = currently_serving
+        prio_payload = priority_waiting
+        fifo_payload = fifo_waiting
+        dsa_metrics_payload = dsa_metrics
+        dsa_visual_payload = dsa_visual
+    else:
+        own_records = [r for r in sorted_records if r.get("user_id") == current_user["id"]]
+        transactions_payload = own_records[:50]
+        serving_payload = [_public_board_item(r, current_user["id"]) for r in currently_serving[:20]]
+        prio_payload = [_public_board_item(r, current_user["id"]) for r in priority_waiting[:15]]
+        fifo_payload = [_public_board_item(r, current_user["id"]) for r in fifo_waiting[:15]]
+        dsa_metrics_payload = {}
+        dsa_visual_payload = {}
+
     return jsonify(
         {
-            "currently_serving": currently_serving,
-            "priority_waiting": priority_waiting,
-            "fifo_waiting": fifo_waiting,
-            "transactions": sorted_records,
+            "currently_serving": serving_payload,
+            "priority_waiting": prio_payload,
+            "fifo_waiting": fifo_payload,
+            "waiting_counts": {
+                "priority": len(priority_waiting),
+                "fifo": len(fifo_waiting),
+            },
+            "transactions": transactions_payload,
+            "total_matching_transactions": len(sorted_records) if is_staff else len(transactions_payload),
             "stats": counts,
             "by_type": by_type,
             "service_breakdown": by_type,
-            "dsa_metrics": dsa_metrics,
-            "dsa_visual": dsa_visual,
+            "dsa_metrics": dsa_metrics_payload,
+            "dsa_visual": dsa_visual_payload,
             "my_enrollment": my_enrollment,
             "has_locked_enrollment": has_locked_enrollment,
             "my_notifications": my_notifications,
@@ -976,7 +1084,7 @@ def api_followup_upload(reference_number: str):
     insert_notification(
         user_id=record.get("user_id"),
         reference_number=record["reference_number"],
-        recipient_email=record.get("followup_email", ""),
+        recipient_email=_resolve_recipient_email(record),
         title="Follow-Up Photo Uploaded",
         message=f"You uploaded '{doc_label}'. Waiting for Registrar review.",
         missing_docs=record.get("missing_docs", []),
@@ -1033,7 +1141,7 @@ def api_verify_request(reference_number: str):
         if new_status == "Waiting" and old_status != "Waiting":
             _enqueue_if_waiting(record)
 
-    recipient = record.get("followup_email", "").strip()
+    recipient = _resolve_recipient_email(record)
     email_sent = False
     email_detail = "Status updated."
 
@@ -1161,9 +1269,12 @@ def api_update_status(reference_number: str):
         else:
             update_transaction_status(record["reference_number"], new_status, now_str)
 
-    if new_status == "Completed" and record.get("followup_email"):
-        email_sent, _ = _send_gmail_notification(
-            to_email=record["followup_email"],
+    recipient = _resolve_recipient_email(record)
+    email_sent = True
+    email_detail = ""
+    if new_status == "Completed" and recipient:
+        email_sent, email_detail = _send_gmail_notification(
+            to_email=recipient,
             subject=f"[EnrollEase] Request Completed — {record['queue_number']}",
             headline="Your Registrar Transaction is Complete!",
             body_lines=[
@@ -1176,14 +1287,25 @@ def api_update_status(reference_number: str):
         insert_notification(
             user_id=record.get("user_id"),
             reference_number=record["reference_number"],
-            recipient_email=record["followup_email"],
+            recipient_email=recipient,
             title="Transaction Completed",
             message=f"Your {record['transaction_type']} ({record['queue_number']}) was marked Completed.",
             missing_docs=[],
             email_sent=email_sent,
         )
 
-    return jsonify({"message": f"Updated {record['queue_number']} to {new_status}.", "record": record})
+    msg = f"Updated {record['queue_number']} to {new_status}."
+    if email_detail:
+        msg = f"{msg} {email_detail}"
+
+    return jsonify(
+        {
+            "message": msg,
+            "record": record,
+            "email_sent": email_sent,
+            "email_detail": email_detail,
+        }
+    )
 
 
 @app.route("/api/search", methods=["GET"])
@@ -1194,6 +1316,10 @@ def api_search():
 
     if not query:
         return jsonify({"error": "Please enter a Student ID, Queue Number, or Reference Number."}), 400
+
+    current_user = session["user"]
+    is_staff = current_user.get("role") in ("registrar", "admin")
+    viewer_id = current_user.get("id")
 
     with state_lock:
         start = time.perf_counter()
@@ -1246,9 +1372,25 @@ def api_search():
 
         enriched_results = []
         for rec in results:
-            item = dict(rec)
-            item.update(_compute_queue_position(rec))
-            enriched_results.append(item)
+            if is_staff or rec.get("user_id") == viewer_id:
+                item = dict(rec)
+                item.update(_compute_queue_position(rec))
+                enriched_results.append(item)
+            else:
+                if not (query.startswith("Q-") or query.startswith("REF-")):
+                    continue
+                pos = _compute_queue_position(rec)
+                enriched_results.append(
+                    {
+                        "queue_number": rec["queue_number"],
+                        "reference_number": rec["reference_number"],
+                        "transaction_type": rec["transaction_type"],
+                        "status": rec["status"],
+                        "window_name": rec.get("window_name", ""),
+                        "ahead_count": pos["ahead_count"],
+                        "est_wait_mins": pos["est_wait_mins"],
+                    }
+                )
 
     return jsonify({"query": query, "results": enriched_results, "meta": algo_info})
 

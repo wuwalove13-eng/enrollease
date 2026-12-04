@@ -57,7 +57,7 @@ function showToast(message, isError = false) {
   toast.textContent = message;
   toast.className = isError ? "toast error show" : "toast show";
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), 4000);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 4500);
 }
 
 function statusPill(status) {
@@ -503,7 +503,6 @@ function openCheckInfoModal(refNumber) {
          </div>`
       : "";
 
-  // Interactive Registrar / Admin Verification Section
   const checklistHtml =
     allReqs.length > 0
       ? `<div class="checklist-box mt-12">
@@ -893,9 +892,7 @@ if (trackerFollowupForm) {
       }
     }
   });
-}
-
-// =========================================================================
+}// =========================================================================
 // VOICE ANNOUNCEMENT CONTROLLER
 // =========================================================================
 let voiceEnabled = true;
@@ -926,14 +923,14 @@ function speakServingTicket(record) {
 }
 
 function syncServingAnnouncements(currentlyServing = []) {
-  const currentKeys = new Set(currentlyServing.map((r) => `${r.reference_number}|${r.window_name || ""}`));
+  const currentKeys = new Set(currentlyServing.map((r) => `${r.reference_number || r.queue_number}|${r.window_name || ""}`));
   if (!initialServingSynced) {
     currentKeys.forEach((k) => announcedServingKeys.add(k));
     initialServingSynced = true;
     return;
   }
   currentlyServing.forEach((r) => {
-    const key = `${r.reference_number}|${r.window_name || ""}`;
+    const key = `${r.reference_number || r.queue_number}|${r.window_name || ""}`;
     if (!announcedServingKeys.has(key)) {
       announcedServingKeys.add(key);
       speakServingTicket(r);
@@ -1047,6 +1044,7 @@ function renderMonitor(data) {
           )
           .join("");
 
+  const totalPrio = data.waiting_counts?.priority ?? priorityWaiting.length;
   const prioEl = document.getElementById("monitor-priority-list");
   if (prioEl) {
     prioEl.innerHTML =
@@ -1060,9 +1058,13 @@ function renderMonitor(data) {
           ${priorityPill(r.priority_level)}
         </div>`
             )
-            .join("");
+            .join("") +
+          (totalPrio > priorityWaiting.length
+            ? `<div class="subtext" style="text-align:center;padding:6px;">Showing next ${priorityWaiting.length} of ${totalPrio} waiting</div>`
+            : "");
   }
 
+  const totalFifo = data.waiting_counts?.fifo ?? fifoWaiting.length;
   const fifoEl = document.getElementById("monitor-fifo-list");
   if (fifoEl) {
     fifoEl.innerHTML =
@@ -1076,7 +1078,10 @@ function renderMonitor(data) {
           <span class="pill pill-blue">Waiting</span>
         </div>`
             )
-            .join("");
+            .join("") +
+          (totalFifo > fifoWaiting.length
+            ? `<div class="subtext" style="text-align:center;padding:6px;">Showing next ${fifoWaiting.length} of ${totalFifo} waiting</div>`
+            : "");
   }
 }
 
@@ -1586,7 +1591,9 @@ if (reqForm) {
       const smartWait = estimateSmartWaitMins(r.transaction_type, r.priority_level);
       const waitInfo =
         data.estimated_wait_text ||
-        (data.estimated_wait_mins !== undefined ? `Estimated Wait: ~${data.estimated_wait_mins} mins` : `Estimated Wait: ~${smartWait} mins`);
+        (data.position && data.position.est_wait_mins !== undefined
+          ? `Estimated Wait: ~${data.position.est_wait_mins} mins`
+          : `Estimated Wait: ~${smartWait} mins`);
 
       const verifyCode = generateSmartVerifyCode(r, programCodeForTicket);
       const parsed = parseEnrollmentNotes(r.notes);
@@ -1628,7 +1635,12 @@ if (reqForm) {
       updateStudentIdRequirement();
       toggleEnrollmentPanel();
       toggleConcernBox();
-      showToast(`Issued ${r.queue_number}! ${data.email_detail || ""}`);
+      showToast(
+        data.email_sent
+          ? `Issued ${r.queue_number}! ${data.email_detail || ""}`
+          : `Issued ${r.queue_number} (Email warning: ${data.email_detail || "not sent"})`,
+        false
+      );
       loadState();
     } catch {
       showToast("Network error while submitting request.", true);
@@ -1714,7 +1726,7 @@ async function updateStatus(refNum, newStatus) {
     });
     const data = await safeJson(res);
     if (!res.ok) { showToast(data.error || "Update failed.", true); return; }
-    showToast(data.message || `Updated to ${newStatus}`);
+    showToast(data.message || `Updated to ${newStatus}`, data.email_sent === false);
     loadState();
   } catch {
     showToast("Failed to update transaction status.", true);
@@ -1750,7 +1762,7 @@ async function submitAdminVerification(refNum, action, triggerBtn) {
       if (triggerBtn) triggerBtn.disabled = false;
       return;
     }
-    showToast(data.message || "Saved & notified student!");
+    showToast(data.message || "Saved & notified student!", data.email_sent === false);
     closeCheckInfoModal();
     loadState();
   } catch {
