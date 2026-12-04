@@ -597,6 +597,7 @@ async function loadState() {
 
   try {
     const res = await fetch(`/api/state?${params.toString()}`);
+    if (res.status === 401) { navigateWithFade("/login"); return; }
     if (!res.ok) return;
 
     const data = await safeJson(res);

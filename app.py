@@ -191,6 +191,17 @@ def _set_user_session(user: Dict[str, Any]) -> None:
     }
 
 
+def login_required(view_func):
+    @functools.wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if "user" not in session:
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Please sign in first."}), 401
+            return redirect(url_for("login_page"))
+        return view_func(*args, **kwargs)
+    return wrapped
+
+
 def staff_required(view_func):
     @functools.wraps(view_func)
     def wrapped(*args, **kwargs):
@@ -442,25 +453,17 @@ def _create_new_request(
     return record
 
 
-@app.route("/guest", methods=["GET"])
-def guest_mode():
-    session.pop("user", None)
-    session["guest"] = True
-    return redirect(url_for("home"))
-
-
 @app.route("/")
-def home():
-    if "user" not in session and not session.get("guest"):
-        return redirect(url_for("login_page"))
+@login_required
+def home() -> str:
     return render_template(
         "index.html",
         service_types=VALID_SERVICE_TYPES,
-        user=session.get("user"),
+        user=session["user"],
     )
 
-
 @app.route("/api/state", methods=["GET"])
+@login_required
 def api_get_state():
     sort_by = request.args.get("sort_by", "arrival_seq")
     order = request.args.get("order", "desc")
@@ -567,6 +570,7 @@ def api_get_state():
 
 
 @app.route("/api/upload-doc", methods=["POST"])
+@login_required
 def api_upload_doc():
     file = request.files.get("file")
     if file is None or not file.filename:
@@ -591,6 +595,7 @@ def api_upload_doc():
 
 
 @app.route("/api/requests", methods=["POST"])
+@login_required
 def api_create_request():
     data = request.get_json(silent=True) or {}
     student_id = str(data.get("student_id", "")).strip()
@@ -703,6 +708,7 @@ def api_update_status(reference_number: str):
 
 
 @app.route("/api/search", methods=["GET"])
+@login_required
 def api_search():
     query = request.args.get("q", "").strip().upper()
     method = request.args.get("method", "hash").strip().lower()
