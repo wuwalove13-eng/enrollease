@@ -1021,9 +1021,282 @@ document.querySelectorAll(".js-mobile-nav").forEach((btn) => {
 });
 
 // =========================================================================
-// SORTED STUDENTS DIRECTORY (COLLEGE PROGRAMS / SHS / JHS)
+// AUTO-SLIDE NAV TABS (PING-PONG BACK & FORTH, PAUSES ON TOUCH/CLICK)
+// =========================================================================
+function initAutoSlideNavTabs() {
+  const navInner = document.querySelector(".nav-tabs .nav-inner");
+  if (!navInner) return;
+
+  let direction = 1;
+  let virtualScroll = navInner.scrollLeft || 0;
+  let pauseUntil = Date.now() + 1200;
+  let lastTime = performance.now();
+
+  const pauseTemporarily = (ms = 3200) => {
+    pauseUntil = Date.now() + ms;
+    virtualScroll = navInner.scrollLeft;
+  };
+
+  navInner.addEventListener("touchstart", () => pauseTemporarily(4000), { passive: true });
+  navInner.addEventListener("touchend", () => pauseTemporarily(3000), { passive: true });
+  navInner.addEventListener("pointerdown", () => pauseTemporarily(4000), { passive: true });
+  navInner.addEventListener("mouseenter", () => pauseTemporarily(60000));
+  navInner.addEventListener("mouseleave", () => pauseTemporarily(1500));
+  navInner.addEventListener("wheel", () => pauseTemporarily(3000), { passive: true });
+
+  navInner.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pauseTemporarily(4000);
+      btn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    });
+  });
+
+  function step(now) {
+    const dt = Math.min(40, now - lastTime);
+    lastTime = now;
+
+    const maxScroll = navInner.scrollWidth - navInner.clientWidth;
+    if (maxScroll > 4 && Date.now() >= pauseUntil) {
+      virtualScroll += direction * (dt * 0.032); // smooth ping-pong speed
+      if (virtualScroll >= maxScroll) {
+        virtualScroll = maxScroll;
+        direction = -1;
+        pauseUntil = Date.now() + 1100;
+      } else if (virtualScroll <= 0) {
+        virtualScroll = 0;
+        direction = 1;
+        pauseUntil = Date.now() + 1100;
+      }
+      navInner.scrollLeft = virtualScroll;
+    } else if (Date.now() < pauseUntil) {
+      virtualScroll = navInner.scrollLeft;
+    }
+
+    requestAnimationFrame(step);
+  }
+
+  requestAnimationFrame(step);
+}
+initAutoSlideNavTabs();
+
+// =========================================================================
+// SORTED STUDENTS DIRECTORY (PROGRAM FOLDERS -> COMPLETE / NOT COMPLETE -> YR)
 // =========================================================================
 let activeSortedLevel = "ALL";
+let latestSortedPayload = null;
+const sortedFolderState = {
+  programKey: null,   // e.g. "College||BSIS"
+  statusGroup: null,  // "complete" | "incomplete" | null
+  collapsedYears: new Set(),
+};
+
+function renderStudentRowHtml(st, idx, isStaff) {
+  return `
+    <div class="queue-item">
+      <div>
+        <strong>${idx + 1}. ${escapeHtml(st.student_name)}</strong>
+        <div class="subtext">
+          <code>${escapeHtml(st.queue_number)}</code> • ID: ${escapeHtml(st.student_id)} • ${escapeHtml(st.year_level || "—")} • ${escapeHtml(st.transaction_type)}
+          ${st.window_name ? ` • <strong>${escapeHtml(st.window_name)}</strong>` : ""}
+        </div>
+      </div>
+      <div class="btn-group">
+        ${statusPill(st.status)}
+        ${
+          isStaff
+            ? `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(st.reference_number)}">Info</button>`
+            : ""
+        }
+      </div>
+    </div>`;
+}
+
+function renderSortedFolderView() {
+  const container = document.getElementById("sorted-directory-container");
+  if (!container || !latestSortedPayload) return;
+
+  const data = latestSortedPayload;
+  const students = Array.isArray(data.students) ? data.students : [];
+  const isStaff = Boolean(data.is_staff);
+  const searchVal = document.getElementById("sorted-search-input")?.value.trim() || "";
+
+  if (students.length === 0) {
+    container.innerHTML = `<div class="empty-cell">No students found for this level/program filter.</div>`;
+    return;
+  }
+
+  // Group into Map: "Level||Program" -> array of students (already sorted by Merge Sort)
+  const programMap = new Map();
+  students.forEach((st) => {
+    const lvl = st.education_level || "Other Services";
+    const prog = st.program || "Other";
+    const key = `${lvl}||${prog}`;
+    if (!programMap.has(key)) {
+      programMap.set(key, { level: lvl, program: prog, items: [] });
+    }
+    programMap.get(key).items.push(st);
+  });
+
+  // Reset opened folder if filter changed and that folder no longer exists
+  if (sortedFolderState.programKey && !programMap.has(sortedFolderState.programKey)) {
+    sortedFolderState.programKey = null;
+    sortedFolderState.statusGroup = null;
+  }
+
+  // VIEW 3: INSIDE COMPLETE OR NOT COMPLETE -> SHOW 1ST TO 4TH YEAR SORTED LISTS
+  if (sortedFolderState.programKey && sortedFolderState.statusGroup) {
+    const folder = programMap.get(sortedFolderState.programKey);
+    const wantComplete = sortedFolderState.statusGroup === "complete";
+    const filtered = folder.items.filter((s) => Boolean(s.is_complete) === wantComplete);
+    const labelText = wantComplete ? "✅ Complete" : "⏳ Not Complete";
+
+    const byYear = new Map();
+    filtered.forEach((s) => {
+      const yr = s.year_level || "Unspecified Level";
+      if (!byYear.has(yr)) byYear.set(yr, []);
+      byYear.get(yr).push(s);
+    });
+
+    let yearsHtml = "";
+    if (byYear.size === 0) {
+      yearsHtml = `<div class="empty-cell">No ${wantComplete ? "complete" : "incomplete"} students in ${escapeHtml(folder.program)} yet.</div>`;
+    } else {
+      byYear.forEach((list, yr) => {
+        const yearKey = `${sortedFolderState.programKey}|${sortedFolderState.statusGroup}|${yr}`;
+        const isCollapsed = sortedFolderState.collapsedYears.has(yearKey);
+        yearsHtml += `
+          <div class="year-folder-block">
+            <button type="button" class="year-folder-header js-toggle-year-folder" data-year-key="${escapeHtml(yearKey)}">
+              <span>${isCollapsed ? "📁" : "📂"} ${escapeHtml(yr)}</span>
+              <span class="pill ${wantComplete ? "pill-green" : "pill-amber"}">${list.length} student(s) ${isCollapsed ? "▸" : "▾"}</span>
+            </button>
+            <div class="year-folder-body ${isCollapsed ? "hidden" : ""}">
+              ${list.map((st, idx) => renderStudentRowHtml(st, idx, isStaff)).join("")}
+            </div>
+          </div>`;
+      });
+    }
+
+    container.innerHTML = `
+      <div class="sorted-breadcrumb">
+        <div class="sorted-crumb-path">
+          <button type="button" class="sorted-crumb-link js-crumb-root">📁 All Programs</button>
+          <span>›</span>
+          <button type="button" class="sorted-crumb-link js-crumb-prog">${escapeHtml(folder.program)}</button>
+          <span>›</span>
+          <span>${labelText}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm js-crumb-prog">← Back to ${escapeHtml(folder.program)}</button>
+      </div>
+      ${yearsHtml}
+    `;
+    return;
+  }
+
+  // VIEW 2: INSIDE A PROGRAM FOLDER -> SHOW 2 BOXES (COMPLETE vs NOT COMPLETE)
+  if (sortedFolderState.programKey) {
+    const folder = programMap.get(sortedFolderState.programKey);
+    const completeList = folder.items.filter((s) => Boolean(s.is_complete));
+    const incompleteList = folder.items.filter((s) => !Boolean(s.is_complete));
+
+    const buildYearSummary = (list) => {
+      if (list.length === 0) return `<span class="subtext">0 students</span>`;
+      const counts = new Map();
+      list.forEach((s) => {
+        const yr = s.year_level || "Unspecified";
+        counts.set(yr, (counts.get(yr) || 0) + 1);
+      });
+      return Array.from(counts.entries())
+        .map(([yr, c]) => `<span class="pill pill-blue">${escapeHtml(yr)}: ${c}</span>`)
+        .join("");
+    };
+
+    container.innerHTML = `
+      <div class="sorted-breadcrumb">
+        <div class="sorted-crumb-path">
+          <button type="button" class="sorted-crumb-link js-crumb-root">📁 All Programs</button>
+          <span>›</span>
+          <span>📂 ${escapeHtml(folder.program)} (${escapeHtml(folder.level)})</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm js-crumb-root">← Back to Programs</button>
+      </div>
+
+      <div class="status-boxes-grid">
+        <button type="button" class="status-folder-box box-complete js-open-status-box" data-status-group="complete">
+          <div class="status-box-head">
+            <span class="status-box-title">✅ Complete (1st–4th Yr / Levels)</span>
+            <strong class="status-box-count">${completeList.length}</strong>
+          </div>
+          <p class="subtext">Tap to view sorted Complete students per year level</p>
+          <div class="folder-stats">${buildYearSummary(completeList)}</div>
+        </button>
+
+        <button type="button" class="status-folder-box box-incomplete js-open-status-box" data-status-group="incomplete">
+          <div class="status-box-head">
+            <span class="status-box-title">⏳ Not Complete (1st–4th Yr / Levels)</span>
+            <strong class="status-box-count">${incompleteList.length}</strong>
+          </div>
+          <p class="subtext">Tap to view sorted Waiting / Follow-Up students per year level</p>
+          <div class="folder-stats">${buildYearSummary(incompleteList)}</div>
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  // VIEW 1: PROGRAM FOLDERS GROUPED BY EDUCATION LEVEL
+  const byLevel = new Map();
+  programMap.forEach((folder, key) => {
+    if (!byLevel.has(folder.level)) byLevel.set(folder.level, []);
+    byLevel.get(folder.level).push({ key, ...folder });
+  });
+
+  let html = "";
+  byLevel.forEach((folders, lvl) => {
+    const lvlTotal = folders.reduce((sum, f) => sum + f.items.length, 0);
+    html += `
+      <div class="sorted-level-block">
+        <div class="sorted-level-header">
+          <span>🎓 ${escapeHtml(lvl)}</span>
+          <span class="pill pill-blue">${folders.length} Folder(s) • ${lvlTotal} Student(s)</span>
+        </div>
+        <div class="sorted-folder-grid">
+          ${folders
+            .map((f) => {
+              const compCount = f.items.filter((s) => Boolean(s.is_complete)).length;
+              const incCount = f.items.length - compCount;
+              return `
+                <button type="button" class="folder-card js-open-program-folder" data-program-key="${escapeHtml(f.key)}">
+                  <div class="folder-card-top">
+                    <span class="folder-title">📁 ${escapeHtml(f.program)}</span>
+                    <span class="pill pill-blue">${f.items.length}</span>
+                  </div>
+                  <div class="folder-stats">
+                    <span class="pill pill-green">✓ ${compCount} Complete</span>
+                    <span class="pill pill-amber">⏳ ${incCount} Not Complete</span>
+                  </div>
+                </button>`;
+            })
+            .join("")}
+        </div>
+      </div>`;
+  });
+
+  if (searchVal) {
+    html += `
+      <div class="sorted-level-block mt-16">
+        <div class="sorted-level-header">
+          <span>🔍 Matching Students for "${escapeHtml(searchVal)}"</span>
+          <span class="pill pill-blue">${students.length} Match(es)</span>
+        </div>
+        <div class="sorted-prog-list">
+          ${students.map((st, idx) => renderStudentRowHtml(st, idx, isStaff)).join("")}
+        </div>
+      </div>`;
+  }
+
+  container.innerHTML = html;
+}
 
 async function loadSortedStudents() {
   const container = document.getElementById("sorted-directory-container");
@@ -1045,10 +1318,10 @@ async function loadSortedStudents() {
     const res = await fetch(`/api/sorted-students?${params.toString()}`);
     if (!res.ok) return;
     const data = await safeJson(res);
+    latestSortedPayload = data;
 
     if (badgeEl) badgeEl.textContent = `${data.total ?? 0} Students`;
 
-    // Populate program filter dropdown based on level
     if (progFilterEl && data.programs_by_level) {
       const currentVal = progFilterEl.value;
       let progList = [];
@@ -1064,71 +1337,60 @@ async function loadSortedStudents() {
       if (uniqueProgs.includes(currentVal)) progFilterEl.value = currentVal;
     }
 
-    const grouped = data.grouped || {};
-    const levels = Object.keys(grouped);
-    if (levels.length === 0) {
-      container.innerHTML = `<div class="empty-cell">No students found for this level/program filter.</div>`;
-      return;
-    }
-
-    let html = "";
-    levels.forEach((lvl) => {
-      const progs = grouped[lvl];
-      const lvlCount = Object.values(progs).reduce((sum, arr) => sum + arr.length, 0);
-      html += `
-        <div class="sorted-level-block">
-          <div class="sorted-level-header">
-            <span>🎓 ${escapeHtml(lvl)}</span>
-            <span class="pill pill-blue">${lvlCount} Total</span>
-          </div>
-      `;
-      Object.keys(progs).forEach((prog) => {
-        const list = progs[prog];
-        html += `
-          <div class="sorted-prog-header">
-            <strong>${escapeHtml(prog)}</strong>
-            <span>${list.length} student(s)</span>
-          </div>
-          <div class="sorted-prog-list">
-            ${list
-              .map(
-                (st, idx) => `
-              <div class="queue-item">
-                <div>
-                  <strong>${idx + 1}. ${escapeHtml(st.student_name)}</strong>
-                  <div class="subtext">
-                    <code>${escapeHtml(st.queue_number)}</code> • ID: ${escapeHtml(st.student_id)} • ${escapeHtml(st.transaction_type)}
-                    ${st.window_name ? ` • <strong>${escapeHtml(st.window_name)}</strong>` : ""}
-                  </div>
-                </div>
-                <div class="btn-group">
-                  ${statusPill(st.status)}
-                  ${
-                    data.is_staff
-                      ? `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(st.reference_number)}">Info</button>`
-                      : ""
-                  }
-                </div>
-              </div>`
-              )
-              .join("")}
-          </div>
-        `;
-      });
-      html += `</div>`;
-    });
-
-    container.innerHTML = html;
+    renderSortedFolderView();
   } catch (err) {
     console.error("Failed to load sorted directory:", err);
   }
 }
+
+document.addEventListener("click", (e) => {
+  const openProgBtn = e.target.closest(".js-open-program-folder");
+  if (openProgBtn) {
+    sortedFolderState.programKey = openProgBtn.dataset.programKey || null;
+    sortedFolderState.statusGroup = null;
+    renderSortedFolderView();
+    return;
+  }
+
+  const openStatusBtn = e.target.closest(".js-open-status-box");
+  if (openStatusBtn) {
+    sortedFolderState.statusGroup = openStatusBtn.dataset.statusGroup || null;
+    sortedFolderState.collapsedYears.clear();
+    renderSortedFolderView();
+    return;
+  }
+
+  if (e.target.closest(".js-crumb-root")) {
+    sortedFolderState.programKey = null;
+    sortedFolderState.statusGroup = null;
+    renderSortedFolderView();
+    return;
+  }
+
+  if (e.target.closest(".js-crumb-prog")) {
+    sortedFolderState.statusGroup = null;
+    renderSortedFolderView();
+    return;
+  }
+
+  const yearToggleBtn = e.target.closest(".js-toggle-year-folder");
+  if (yearToggleBtn) {
+    const yk = yearToggleBtn.dataset.yearKey;
+    if (yk) {
+      if (sortedFolderState.collapsedYears.has(yk)) sortedFolderState.collapsedYears.delete(yk);
+      else sortedFolderState.collapsedYears.add(yk);
+      renderSortedFolderView();
+    }
+  }
+});
 
 document.querySelectorAll("#sorted-level-pills .level-pill").forEach((pill) => {
   pill.addEventListener("click", () => {
     document.querySelectorAll("#sorted-level-pills .level-pill").forEach((p) => p.classList.remove("active"));
     pill.classList.add("active");
     activeSortedLevel = pill.dataset.level || "ALL";
+    sortedFolderState.programKey = null;
+    sortedFolderState.statusGroup = null;
     const pf = document.getElementById("sorted-program-filter");
     if (pf) pf.value = "ALL";
     loadSortedStudents();
@@ -1164,7 +1426,6 @@ if (seedDemoBtn) {
     }
   });
 }
-
 // =========================================================================
 // MAIN STATE LOADER
 // =========================================================================
