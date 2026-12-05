@@ -1,4 +1,4 @@
-/* app.js - Frontend Controller for EnrollEase (Code-Based Claim Pass + Mon-Sat + Cashier P500 + 200 NPCs) */
+/* app.js - Frontend Controller for EnrollEase (Live vs Demo Isolation + Staff-Only Directory) */
 
 window.addEventListener("load", () => {
   const splash = document.getElementById("splash-screen");
@@ -81,7 +81,7 @@ function formatPeso(val) {
 }
 
 // =========================================================================
-// RESTRICTED ADMIN / REGISTRAR PIN MODAL (OPENED NEXT TO ABOUT IN FOOTER)
+// RESTRICTED ADMIN / REGISTRAR PIN MODAL
 // =========================================================================
 function openStaffLoginModal() {
   const modal = document.getElementById("staff-login-modal");
@@ -165,6 +165,49 @@ if (staffLoginForm) {
         errBox.classList.remove("hidden");
       }
     }
+  });
+}
+
+// =========================================================================
+// LIVE WORK MODE <-> DEMO SANDBOX (200 NPCs) TOGGLE FOR STAFF / ADMIN
+// =========================================================================
+async function toggleDemoMode(enableDemo) {
+  try {
+    const res = await fetch("/api/demo/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ demo_mode: enableDemo }),
+    });
+    const data = await safeJson(res);
+    if (!res.ok) {
+      showToast(data.error || "Failed to switch mode.", true);
+      return;
+    }
+    recordsCacheByRef.clear();
+    sortedFolderState.programKey = null;
+    sortedFolderState.statusGroup = null;
+    showToast(data.message || "Mode switched.");
+    await loadState();
+    await loadSortedStudents();
+    if (document.getElementById("admin-users-tbody")) loadAdminUsers();
+  } catch {
+    showToast("Network error switching mode.", true);
+  }
+}
+
+const topDemoToggleBtn = document.getElementById("toggle-demo-mode-btn");
+if (topDemoToggleBtn) {
+  topDemoToggleBtn.addEventListener("click", () => {
+    const currentlyDemo = topDemoToggleBtn.dataset.demo === "1";
+    toggleDemoMode(!currentlyDemo);
+  });
+}
+
+const bannerDemoToggleBtn = document.getElementById("banner-toggle-demo-btn");
+if (bannerDemoToggleBtn) {
+  bannerDemoToggleBtn.addEventListener("click", () => {
+    const currentlyDemo = topDemoToggleBtn?.dataset.demo === "1";
+    toggleDemoMode(!currentlyDemo);
   });
 }
 
@@ -294,9 +337,6 @@ if (concernSelect) {
   toggleConcernBox();
 }
 
-// =========================================================================
-// CASHIER & SCHOLARSHIP UI CONTROLS (MAX PHP 500 INITIAL PAYMENT)
-// =========================================================================
 function updateCashierControls() {
   const scholEl = document.getElementById("cmdi_scholarship");
   const modeEl = document.getElementById("cmdi_payment_mode");
@@ -690,7 +730,6 @@ document.addEventListener("click", (e) => {
     closeStaffLoginModal();
   }
 });
-
 // =========================================================================
 // STUDENT DIGITAL CLAIM PASS & SCHEDULE TRACKER
 // =========================================================================
@@ -952,6 +991,18 @@ if (saveEmailBtn) {
     }
   });
 }
+
+const mobileJumpPassBtn = document.getElementById("mobile-jump-pass-btn");
+if (mobileJumpPassBtn) {
+  mobileJumpPassBtn.addEventListener("click", () => {
+    switchToTab("kiosk");
+    const target = document.getElementById("my-enrollment-section")?.classList.contains("hidden")
+      ? document.getElementById("ticket-preview")
+      : document.getElementById("my-enrollment-section");
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
 // =========================================================================
 // UNIFIED TAB SWITCHING & AUTO-SLIDE NAV TABS
 // =========================================================================
@@ -1056,9 +1107,8 @@ function initAutoSlideNavTabs() {
   requestAnimationFrame(step);
 }
 initAutoSlideNavTabs();
-
 // =========================================================================
-// SORTED STUDENTS DIRECTORY (PROGRAM FOLDERS -> COMPLETE / NOT COMPLETE -> YR)
+// STAFF-ONLY STUDENT DIRECTORY (PROGRAM FOLDERS -> COMPLETE / PENDING -> YR)
 // =========================================================================
 let activeSortedLevel = "ALL";
 let latestSortedPayload = null;
@@ -1099,7 +1149,7 @@ function renderSortedFolderView() {
   const searchVal = document.getElementById("sorted-search-input")?.value.trim() || "";
 
   if (students.length === 0) {
-    container.innerHTML = `<div class="empty-cell">No students found for this level/program filter.</div>`;
+    container.innerHTML = `<div class="empty-cell">No students found in this mode/filter yet.</div>`;
     return;
   }
 
@@ -1425,6 +1475,30 @@ function renderRegistrar(data) {
   const totalEl = document.getElementById("stat-total");
   if (!totalEl) return;
 
+  const isDemo = Boolean(data.demo_mode);
+  const topBtn = document.getElementById("toggle-demo-mode-btn");
+  const bannerBtn = document.getElementById("banner-toggle-demo-btn");
+  const bannerTitle = document.getElementById("staff-mode-title");
+  const bannerSub = document.getElementById("staff-mode-sub");
+
+  if (topBtn) {
+    topBtn.dataset.demo = isDemo ? "1" : "0";
+    topBtn.textContent = isDemo ? "Exit Demo (Go Live)" : "Demo Sandbox (200 NPCs)";
+    topBtn.className = `btn btn-sm ${isDemo ? "btn-primary" : "btn-secondary"}`;
+  }
+  if (bannerBtn) {
+    bannerBtn.textContent = isDemo ? "Switch Back to Live Work Mode" : "Open Demo Sandbox (200 NPCs)";
+    bannerBtn.className = `btn btn-sm ${isDemo ? "btn-outline" : "btn-primary"}`;
+  }
+  if (bannerTitle) {
+    bannerTitle.textContent = isDemo ? "DEMO SANDBOX ACTIVE (200 NPCs)" : "LIVE WORK MODE (Real Students Only — 0 NPCs)";
+  }
+  if (bannerSub) {
+    bannerSub.textContent = isDemo
+      ? "Showing isolated Demo Sandbox data. Real Google/student enrollments are kept completely separate."
+      : "Clean production database showing only real enrolled students. Switch to Demo Sandbox anytime to test with 200 NPCs.";
+  }
+
   const stats = data.stats || {};
   totalEl.textContent = stats.total ?? 0;
   document.getElementById("stat-waiting").textContent = stats.waiting ?? 0;
@@ -1435,7 +1509,8 @@ function renderRegistrar(data) {
 
   const mobileHeroEl = document.getElementById("mobile-hero-status");
   if (mobileHeroEl) {
-    mobileHeroEl.textContent = `${stats.waiting ?? 0} Pending • ${stats.completed ?? 0} Verified`;
+    const modeTag = isDemo ? "DEMO" : "LIVE";
+    mobileHeroEl.textContent = `${modeTag}: ${stats.waiting ?? 0} Pending • ${stats.completed ?? 0} Verified`;
   }
 
   const tc = data.triage_counts || {};
@@ -1458,7 +1533,7 @@ function renderRegistrar(data) {
 
   const transactions = data.transactions || [];
   if (transactions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No student records match the current filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${isDemo ? "No demo records match filter." : "No real students enrolled yet (Live Work Mode)."}</td></tr>`;
     return;
   }
 
@@ -1584,8 +1659,7 @@ function renderDsaMetrics(metrics, data = {}) {
             )
             .join("");
   }
-}
-
+} 
 // =========================================================================
 // STUDENT ENROLLMENT FORM HELPERS & BARCODE
 // =========================================================================
@@ -1890,7 +1964,6 @@ if (reqForm) {
         false
       );
       loadState();
-      loadSortedStudents();
     } catch {
       showToast("Network error while submitting request.", true);
     } finally {
@@ -1915,7 +1988,7 @@ async function runKioskLookup() {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&method=hash`);
     const data = await safeJson(res);
     if (!res.ok || !data.results || data.results.length === 0) {
-      box.innerHTML = `<span class="text-red">No matching claim pass found.</span>`;
+      box.innerHTML = `<span class="text-red">No matching claim pass found for your account.</span>`;
       return;
     }
     box.innerHTML = data.results
@@ -2207,6 +2280,7 @@ async function handleSeedDemo(btn) {
     if (res.ok) {
       await loadState();
       await loadSortedStudents();
+      if (document.getElementById("admin-users-tbody")) loadAdminUsers();
     }
   } catch {
     showToast("Network error loading sample students.", true);
@@ -2223,14 +2297,14 @@ async function handleSeedDemo(btn) {
 const resetBtn = document.getElementById("reset-demo-btn");
 if (resetBtn) {
   resetBtn.addEventListener("click", async () => {
-    if (!confirm("Clear all enrollment and transaction records?")) return;
+    if (!confirm("Clear all records in the current mode?")) return;
     try {
       const res = await fetch("/api/demo/reset", { method: "POST" });
       const data = await safeJson(res);
       if (!res.ok) { showToast(data.error || "Reset failed.", true); return; }
       recordsCacheByRef.clear();
       currentTrackerRef = null;
-      showToast(data.message || "All records cleared.");
+      showToast(data.message || "Records cleared.");
       loadState();
       loadSortedStudents();
     } catch {
@@ -2417,4 +2491,6 @@ setInterval(() => {
     loadSortedStudents();
   }
 }, 5000);
+                                           
+
 
