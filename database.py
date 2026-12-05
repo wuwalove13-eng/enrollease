@@ -1,13 +1,14 @@
 """
 database.py
-Persistent SQLite Storage Layer for EnrollEase (Transactions + Users + Notifications).
+Persistent SQLite Storage Layer for EnrollEase (Transactions + Users + Notifications + Program Sorting).
 """
 
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from werkzeug.security import generate_password_hash
 
@@ -33,6 +34,36 @@ def _parse_json_list(raw_val: Any) -> List[Any]:
         return []
 
 
+def infer_level_and_program(
+    program_val: str = "",
+    notes_val: str = "",
+    tx_type: str = "",
+) -> Tuple[str, str]:
+    """Determines Education Level (College / SHS / JHS / TESDA / Other) and Program."""
+    prog = (program_val or "").strip()
+    if not prog and notes_val:
+        m = re.search(r"Course:\s*([^|]+)", notes_val)
+        if m:
+            raw_course = m.group(1).strip()
+            if "->" in raw_course:
+                raw_course = raw_course.split("->")[-1].strip()
+            prog = raw_course
+
+    upper_p = prog.upper()
+    if upper_p.startswith("SHS-") or upper_p in {"STEM", "ABM", "HUMSS", "GAS", "TVL"}:
+        clean_p = prog if upper_p.startswith("SHS-") else f"SHS-{upper_p}"
+        return "SHS", clean_p
+    if upper_p.startswith("JHS-") or "GRADE 7" in upper_p or "GRADE 8" in upper_p or "GRADE 9" in upper_p or "GRADE 10" in upper_p:
+        return "JHS", prog
+    if upper_p.startswith("TESDA"):
+        return "TESDA", prog
+    if upper_p in {"BSIS", "BSA", "BSAIS", "BSENTREP", "BSTM"}:
+        return "College", prog
+    if prog:
+        return "College", prog
+    return "Other Services", tx_type or "Registrar Service"
+
+
 def _row_to_tx(row: sqlite3.Row) -> Dict[str, Any]:
     item = dict(row)
     item.setdefault("window_name", "")
@@ -42,6 +73,12 @@ def _row_to_tx(row: sqlite3.Row) -> Dict[str, Any]:
     item["verified_docs"] = _parse_json_list(item.get("verified_docs"))
     item["missing_docs"] = _parse_json_list(item.get("missing_docs"))
     item["followup_photos"] = _parse_json_list(item.get("followup_photos"))
+    lvl = item.get("education_level") or ""
+    prog = item.get("program") or ""
+    if not lvl or not prog:
+        inferred_lvl, inferred_prog = infer_level_and_program(prog, item.get("notes", ""), item.get("transaction_type", ""))
+        item["education_level"] = lvl or inferred_lvl
+        item["program"] = prog or inferred_prog
     return item
 
 
@@ -68,6 +105,8 @@ def init_db(db_path: str = DB_PATH) -> None:
                 missing_docs TEXT DEFAULT '[]',
                 admin_remarks TEXT DEFAULT '',
                 followup_photos TEXT DEFAULT '[]',
+                education_level TEXT DEFAULT '',
+                program TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -115,6 +154,8 @@ def init_db(db_path: str = DB_PATH) -> None:
             ("missing_docs", "TEXT DEFAULT '[]'"),
             ("admin_remarks", "TEXT DEFAULT ''"),
             ("followup_photos", "TEXT DEFAULT '[]'"),
+            ("education_level", "TEXT DEFAULT ''"),
+            ("program", "TEXT DEFAULT ''"),
         ]
         for col_name, col_def in migrations:
             if col_name not in tx_cols:
@@ -144,6 +185,13 @@ def get_next_arrival_seq(db_path: str = DB_PATH) -> int:
 
 
 def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
+    lvl = record.get("education_level", "")
+    prog = record.get("program", "")
+    if not lvl or not prog:
+        lvl, prog = infer_level_and_program(prog, record.get("notes", ""), record.get("transaction_type", ""))
+        record["education_level"] = lvl
+        record["program"] = prog
+
     with get_connection(db_path) as conn:
         conn.execute(
             """
@@ -152,8 +200,8 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
                 student_name, transaction_type, priority_level, priority_label,
                 notes, status, window_name, user_id, followup_email,
                 verified_docs, missing_docs, admin_remarks, followup_photos,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                education_level, program, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["arrival_seq"],
@@ -173,6 +221,8 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
                 json.dumps(record.get("missing_docs", []), ensure_ascii=False),
                 record.get("admin_remarks", ""),
                 json.dumps(record.get("followup_photos", []), ensure_ascii=False),
+                lvl,
+                prog,
                 record["created_at"],
                 record["updated_at"],
             ),
@@ -490,3 +540,80 @@ def seed_default_accounts(db_path: str = DB_PATH) -> None:
             auth_provider="local",
             db_path=db_path,
         )
+    if get_user_by_email("student@enrollease.edu", db_path=db_path) is None:
+        create_user(
+            full_name="Dela Cruz, Juan M. (Demo)",
+            email="student@enrollease.edu",
+            student_id="2025-00101",
+            password_hash=generate_password_hash("student123"),
+            role="student",
+            auth_provider="local",
+            db_path=db_path,
+        )
+
+
+def seed_demo_transactions(force: bool = False, db_path: str = DB_PATH) -> int:
+    """Seeds sample students across College, SHS, and JHS if DB is empty (or when forced)."""
+    if not force and len(fetch_all_transactions(db_path=db_path)) > 0:
+        return 0
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    date_tag = datetime.now().strftime("%Y%m%d")
+    start_seq = get_next_arrival_seq(db_path=db_path)
+
+    samples = [
+        ("2025-00102", "Santos, Maria Clara", "College", "BSIS", "2nd Year", "Waiting", "", ["Form 138"], []),
+        ("2025-00103", "Reyes, Angelo P.", "College", "BSIS", "1st Year", "Completed", "Window 1", ["Form 138", "PSA Birth Cert"], []),
+        ("2025-00104", "Mendoza, Bianca L.", "College", "BSA", "3rd Year", "Currently Being Served", "Window 1", ["Clearance"], []),
+        ("2025-00105", "Villanueva, Carlo R.", "College", "BSAIS", "2nd Year", "Waiting", "", ["Grade Evaluation"], []),
+        ("2025-00106", "Aquino, Denise F.", "College", "BSEntrep", "1st Year", "Needs Follow-Up", "", ["PSA Birth Cert"], ["Certificate of Good Moral Character"]),
+        ("2025-00107", "Navarro, Ethan G.", "College", "BSTM", "4th Year", "Completed", "Window 2", ["Clearance", "School ID"], []),
+        ("2025-00201", "Bautista, Faith A.", "SHS", "SHS-STEM", "Grade 11", "Waiting", "", ["Form 138", "PSA Birth Cert"], []),
+        ("2025-00202", "Cruz, Gabriel T.", "SHS", "SHS-ABM", "Grade 12", "Currently Being Served", "Window 2", ["Clearance"], []),
+        ("2025-00203", "Lim, Hannah Mae C.", "SHS", "SHS-HUMSS", "Grade 11", "Waiting", "", ["PSA Birth Cert"], ["Form 137 / SF10"]),
+        ("2025-00204", "Torres, Ivan D.", "SHS", "SHS-TVL", "Grade 12", "Completed", "Window 3", ["Clearance", "Grade Evaluation"], []),
+        ("2025-00301", "Morales, Jasmine K.", "JHS", "JHS-Grade 7", "Grade 7", "Waiting", "", ["Grade 6 Card", "PSA Birth Cert"], []),
+        ("2025-00302", "Ocampo, Kevin B.", "JHS", "JHS-Grade 8", "Grade 8", "Completed", "Window 3", ["Report Card"], []),
+        ("2025-00303", "Pascual, Lance E.", "JHS", "JHS-Grade 9", "Grade 9", "Waiting", "", ["Clearance"], []),
+        ("2025-00304", "Quizon, Mia R.", "JHS", "JHS-Grade 10", "Grade 10", "Needs Follow-Up", "", ["Report Card"], ["ID Picture"]),
+    ]
+
+    inserted = 0
+    for offset, (sid, name, lvl, prog, yr, status, win, verified, missing) in enumerate(samples):
+        seq = start_seq + offset
+        notes = (
+            f"Campus: CMDI Bay Campus (Main - Laguna) || Type: Continuing || Course: {prog} || "
+            f"Level: {yr} || Scholar: No || Contact: 09170000{seq:03d} | Guardian: Parent Demo || "
+            f"Docs: {'; '.join(verified)}"
+        )
+        if missing:
+            notes += f" || MissingDocs: {'; '.join(missing)}"
+
+        insert_transaction(
+            {
+                "arrival_seq": seq,
+                "queue_number": f"Q-{seq:04d}",
+                "reference_number": f"REF-{date_tag}-{seq:04d}",
+                "student_id": sid,
+                "student_name": name,
+                "transaction_type": "Enrollment Assistance",
+                "priority_level": 1 if offset % 5 == 0 else 3,
+                "priority_label": "Priority 1 (PWD / Senior / Pregnant)" if offset % 5 == 0 else "Regular (First Come, First Served)",
+                "notes": notes,
+                "status": status,
+                "window_name": win,
+                "user_id": None,
+                "followup_email": "",
+                "verified_docs": verified,
+                "missing_docs": missing,
+                "admin_remarks": "Sample demo student" if missing else "",
+                "followup_photos": [],
+                "education_level": lvl,
+                "program": prog,
+                "created_at": now_str,
+                "updated_at": now_str,
+            },
+            db_path=db_path,
+        )
+        inserted += 1
+    return inserted
