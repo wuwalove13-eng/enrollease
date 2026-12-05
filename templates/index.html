@@ -1,10 +1,11 @@
 <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>EnrollEase — CMDI Student Enrollment &amp; Registrar Queue System</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='4') }}" />
+  <title>EnrollEase — CMDI Online Enrollment &amp; Express Claim System</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='5') }}" />
 </head>
 <body class="page-fade">
   <div id="splash-screen" class="splash-screen">
@@ -25,7 +26,7 @@
         <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="brand-logo-img" />
         <div>
           <h1>EnrollEase</h1>
-          <p>CMDI Student Enrollment &amp; Registrar Queue System</p>
+          <p>CMDI Online Pre-Enrollment • Registrar Hours: Mon–Sat, 8:00 AM – 5:00 PM</p>
         </div>
       </div>
       <div class="user-bar">
@@ -34,9 +35,6 @@
           <span class="user-name">{{ user.full_name }}</span>
           <span class="role-badge">{{ user.role | upper }}</span>
         </div>
-        {% if not is_staff %}
-        <button type="button" id="open-staff-login-btn" class="btn btn-secondary btn-sm">Admin / Staff</button>
-        {% endif %}
         <a href="/logout" class="btn-logout">Logout</a>
         {% else %}
         <div class="user-chip">
@@ -44,20 +42,19 @@
           <span class="role-badge">STUDENT</span>
         </div>
         <a href="/login" class="btn btn-outline btn-sm">Login / Sign Up</a>
-        <button type="button" id="open-staff-login-btn" class="btn btn-secondary btn-sm">Admin / Staff</button>
         {% endif %}
       </div>
     </div>
   </header>
 
-  <!-- GCASH-STYLE MOBILE HERO QUICK ACTIONS (VISIBLE SA CP) -->
+  <!-- MOBILE QUICK ACTIONS (GCASH-STYLE) -->
   <section class="gcash-mobile-hub">
     <div class="gcash-status-strip">
       <div>
-        <small>NOW SERVING</small>
-        <strong id="mobile-now-serving">—</strong>
+        <small>{% if is_staff %}ACTIVE REQUESTS{% else %}MY CLAIM SCHEDULE{% endif %}</small>
+        <strong id="mobile-hero-status">{% if is_staff %}Loading...{% else %}Not yet scheduled{% endif %}</strong>
       </div>
-      <span class="pill pill-green"><span class="live-dot"></span> Live</span>
+      <span class="pill pill-green"><span class="live-dot"></span> Mon–Sat • 8AM–5PM</span>
     </div>
     <div class="gcash-action-card">
       <div class="gcash-quick-grid">
@@ -66,30 +63,42 @@
           <span class="gcash-ico gi-blue">📋</span>
           <span>Counter</span>
         </button>
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="sorted">
+          <span class="gcash-ico gi-green">🎓</span>
+          <span>Directory</span>
+        </button>
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="benchmark">
+          <span class="gcash-ico gi-navy">⚡</span>
+          <span>DSA Test</span>
+        </button>
+        {% if is_admin %}
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="admin">
+          <span class="gcash-ico gi-orange">👥</span>
+          <span>Accounts</span>
+        </button>
+        {% else %}
+        <a href="/about" class="gcash-quick-btn" style="text-decoration:none;">
+          <span class="gcash-ico gi-orange">ℹ️</span>
+          <span>About</span>
+        </a>
+        {% endif %}
         {% else %}
         <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="kiosk">
           <span class="gcash-ico gi-orange">🎫</span>
-          <span>Get Queue</span>
+          <span>Enroll</span>
         </button>
-        {% endif %}
-        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="monitor">
-          <span class="gcash-ico gi-blue">📺</span>
-          <span>Live Board</span>
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="kiosk" id="mobile-jump-pass-btn">
+          <span class="gcash-ico gi-blue">📅</span>
+          <span>Schedule</span>
         </button>
         <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="sorted">
           <span class="gcash-ico gi-green">🎓</span>
-          <span>Students</span>
+          <span>Directory</span>
         </button>
-        {% if is_staff %}
-        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="benchmark">
-          <span class="gcash-ico gi-navy">⚡</span>
-          <span>Speed Test</span>
-        </button>
-        {% else %}
-        <button type="button" class="gcash-quick-btn" id="mobile-staff-btn">
-          <span class="gcash-ico gi-navy">🔐</span>
-          <span>Demo/Staff</span>
-        </button>
+        <a href="/about" class="gcash-quick-btn" style="text-decoration:none;">
+          <span class="gcash-ico gi-navy">ℹ️</span>
+          <span>About</span>
+        </a>
         {% endif %}
       </div>
     </div>
@@ -98,17 +107,15 @@
   <nav class="nav-tabs">
     <div class="container nav-inner">
       {% if is_staff %}
-      <button class="tab-btn active" data-tab="registrar">1. Staff Counter &amp; Records</button>
-      <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
-      <button class="tab-btn" data-tab="sorted">3. Student Directory</button>
-      <button class="tab-btn" data-tab="benchmark">4. Queue System &amp; Speed Test</button>
+      <button class="tab-btn active" data-tab="registrar">1. Express Counter &amp; Verification</button>
+      <button class="tab-btn" data-tab="sorted">2. Student Directory</button>
+      <button class="tab-btn" data-tab="benchmark">3. Data Structures &amp; Speed Test</button>
       {% if is_admin %}
-      <button class="tab-btn" data-tab="admin">5. Registered Accounts</button>
+      <button class="tab-btn" data-tab="admin">4. Registered Accounts</button>
       {% endif %}
       {% else %}
-      <button class="tab-btn active" data-tab="kiosk">1. My Enrollment &amp; Queue</button>
-      <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
-      <button class="tab-btn" data-tab="sorted">3. Student Directory</button>
+      <button class="tab-btn active" data-tab="kiosk">1. Pre-Enrollment &amp; Claim Pass</button>
+      <button class="tab-btn" data-tab="sorted">2. Student Directory</button>
       {% endif %}
     </div>
   </nav>
@@ -117,18 +124,18 @@
     <div id="toast" class="toast hidden"></div>
 
     {% if not is_staff %}
-    <!-- STUDENT ENROLLMENT TRACKER (LOCKED AFTER ENROLLING) + REQUEST FORM -->
+    <!-- STUDENT PRE-ENROLLMENT & DIGITAL CLAIM PASS -->
     <section id="tab-kiosk" class="tab-panel active">
 
       <div id="my-enrollment-section" class="hidden mb-16">
         <div class="card highlight-card">
           <div class="card-header wrap-header">
             <div>
-              <h2>My Enrollment Status &amp; Requirements Tracker</h2>
-              <p class="subtext">Enrollment is fixed to your account. Wait here or check your Gmail for Registrar updates.</p>
+              <h2>My Digital Claim Pass &amp; Enrollment Tracker</h2>
+              <p class="subtext">Present your Claim Code at the CMDI Registrar on your assigned date (Mon–Sat, 8:00 AM – 5:00 PM). No waiting line needed.</p>
             </div>
             <div class="btn-group">
-              <span class="pill pill-blue" id="tracker-lock-badge">🔒 Enrollment Locked</span>
+              <span class="pill pill-blue" id="tracker-lock-badge">Pre-Enrollment Active</span>
               <span id="tracker-status-pill"></span>
             </div>
           </div>
@@ -138,20 +145,21 @@
           <div class="grid-2 mt-12">
             <div>
               <div class="ticket-card">
+                <div class="subtext" style="font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">Express Claim Code</div>
                 <div class="ticket-q" id="tracker-q-num">Q-0000</div>
                 <div class="ticket-ref">Reference: <code id="tracker-ref-num">REF-0000</code></div>
-                <div id="tracker-wait-badge-wrap"></div>
+                <div id="tracker-schedule-badge-wrap"></div>
                 <div><span class="ticket-verify-code" id="tracker-verify-code"></span></div>
                 <div class="ticket-barcode" id="tracker-barcode"></div>
                 <div class="ticket-details" id="tracker-meta-grid"></div>
                 <div class="mt-12 no-print">
-                  <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save Ticket Slip</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save Claim Pass</button>
                 </div>
               </div>
 
               <div class="info-section-box mt-12">
                 <label for="tracker-followup-email-input" style="font-size:0.84rem;font-weight:700;display:block;">
-                  Gmail for Enrollment Updates / Follow-Up
+                  Gmail Address for Registrar &amp; Cashier Updates
                 </label>
                 <div class="inline-form">
                   <input type="email" id="tracker-followup-email-input" placeholder="e.g., yourname@gmail.com" />
@@ -161,24 +169,14 @@
             </div>
 
             <div class="form-stack">
+              <div id="tracker-schedule-card" class="info-section-box"></div>
+              <div id="tracker-cashier-card" class="info-section-box"></div>
               <div id="tracker-remarks-box" class="info-section-box hidden"></div>
 
               <div class="info-section-box">
-                <h4>Requirements Checklist Status</h4>
+                <h4>Physical Requirements Checklist (Bring Photocopies &amp; Originals to School)</h4>
                 <div id="tracker-checklist" class="tracker-checklist mt-12"></div>
               </div>
-
-              <div id="tracker-followup-upload-card" class="photo-upload-box hidden">
-                <strong style="font-size:0.88rem;color:var(--navy-dark);">Upload Follow-Up / Missing Requirement</strong>
-                <p class="subtext">Upload a photo of your missing document so the Registrar can verify it without re-queuing.</p>
-                <form id="tracker-followup-form" class="form-stack mt-12">
-                  <input type="text" id="tracker-followup-doc-label" placeholder="Document name (e.g., Form 138 / Good Moral)" required />
-                  <input type="file" id="tracker-followup-photo" accept="image/png, image/jpeg, image/webp, image/gif" required />
-                  <button type="submit" id="tracker-followup-btn" class="btn btn-primary btn-sm">Upload Follow-Up Photo</button>
-                </form>
-              </div>
-
-              <div id="tracker-photos-gallery" class="info-section-box hidden"></div>
 
               <div class="info-section-box">
                 <h4>Gmail &amp; Registrar Notifications</h4>
@@ -189,7 +187,7 @@
 
           <div class="divider"></div>
           <div class="btn-group" style="justify-content: space-between;">
-            <span class="subtext">Need another Registrar document (like COR/COG or TOR)?</span>
+            <span class="subtext">Need another Registrar document (such as COR/COG, TOR, or Subject Add/Drop)?</span>
             <button type="button" id="toggle-other-service-btn" class="btn btn-outline btn-sm">
               Request Other Service (COR / TOR / Inquiry)
             </button>
@@ -197,12 +195,15 @@
         </div>
       </div>
 
-      <!-- REQUEST QUEUE NUMBER CARD -->
+      <!-- ONLINE PRE-ENROLLMENT & REQUEST FORM -->
       <div id="kiosk-request-grid" class="grid-2">
         <div class="card">
-          <div class="card-header">
-            <h2 id="kiosk-form-title">Request a Queue Number</h2>
-            <span class="pill pill-blue">Online Queue Form</span>
+          <div class="card-header wrap-header">
+            <div>
+              <h2 id="kiosk-form-title">Online Pre-Enrollment &amp; Service Form</h2>
+              <p class="subtext">Registrar Hours: Monday – Saturday, 8:00 AM – 5:00 PM</p>
+            </div>
+            <span class="pill pill-blue">No Line Needed</span>
           </div>
           <form id="request-form" class="form-stack" novalidate>
             <div class="grid-2">
@@ -230,7 +231,7 @@
 
             <div class="grid-2">
               <div class="form-group">
-                <label for="student_name">Student Full Name * (Letters only, no numbers)</label>
+                <label for="student_name">Student Full Name * (Letters only)</label>
                 <input
                   type="text"
                   id="student_name"
@@ -242,7 +243,7 @@
               </div>
 
               <div class="form-group">
-                <label for="followup_email">Gmail for Follow-Up Updates *</label>
+                <label for="followup_email">Gmail for Schedule &amp; Updates *</label>
                 <input
                   type="email"
                   id="followup_email"
@@ -255,7 +256,7 @@
             </div>
 
             <div class="form-group">
-              <label for="transaction_type">What Do You Need? *</label>
+              <label for="transaction_type">Service Type *</label>
               <select id="transaction_type" required>
                 {% for stype in service_types %}
                 <option value="{{ stype }}">{{ stype }}</option>
@@ -263,11 +264,11 @@
               </select>
             </div>
 
-            <!-- CMDI ENROLLMENT & COURSE SHIFTING PANEL -->
+            <!-- CMDI ENROLLMENT, CASHIER (MAX P500) & PHYSICAL REQUIREMENTS PANEL -->
             <div id="enrollment-req-panel" class="enrollment-panel hidden">
               <div class="enrollment-panel-header">
-                <strong>CMDI Course Selection &amp; Requirements</strong>
-                <span class="pill pill-amber">Required Before Queuing</span>
+                <strong>CMDI Course, Cashier Payment &amp; Physical Requirements</strong>
+                <span class="pill pill-amber">Bring Physical Copies on Assigned Date</span>
               </div>
 
               <div class="form-group mt-12">
@@ -368,8 +369,52 @@
                 </div>
               </div>
 
+              <!-- CASHIER & SCHOLARSHIP SECTION (MAX P500 INITIAL PAYMENT) -->
+              <div class="info-section-box mt-12" style="border-color: #c7d7fe; background: var(--sky);">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                  <strong style="color:var(--navy-dark);font-size:0.9rem;">Cashier &amp; Scholarship Details</strong>
+                  <span class="pill pill-blue">Max Initial Payment: PHP 500.00</span>
+                </div>
+                <div class="grid-2 mt-12">
+                  <div class="form-group">
+                    <label for="cmdi_scholarship">Scholarship Category *</label>
+                    <select id="cmdi_scholarship">
+                      <option value="Not Scholar">Not Scholar (Regular Tuition + Max PHP 500 Initial)</option>
+                      <option value="Half Scholar (50%)">Half Scholar — 50% Tuition Discount (Max PHP 500 Initial)</option>
+                      <option value="Full Scholar / DepEd Voucher">Full Scholar / DepEd Voucher (Tuition Covered)</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="cmdi_payment_mode">Initial Enrollment Payment *</label>
+                    <select id="cmdi_payment_mode">
+                      <option value="unpaid">Will Pay at School Cashier on Assigned Date (Max PHP 500.00)</option>
+                      <option value="paid">Already Paid Initial Downpayment (Enter Amount &amp; OR #)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="cmdi-payment-fields" class="grid-2 mt-12 hidden">
+                  <div class="form-group">
+                    <label for="cmdi_amount_paid">Initial Amount Paid (PHP 0.00 – PHP 500.00 Max) *</label>
+                    <input type="number" id="cmdi_amount_paid" min="0" max="500" step="1" placeholder="e.g., 500" />
+                    <small class="field-error" id="err-cmdi_amount_paid"></small>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="cmdi_or_number">Cashier Official Receipt (OR) Number</label>
+                    <input type="text" id="cmdi_or_number" placeholder="e.g., OR-51234 (if paid)" />
+                    <small class="field-error" id="err-cmdi_or_number"></small>
+                  </div>
+                </div>
+                <p id="cmdi-scholarship-note" class="subtext mt-4">
+                  Note: Half Scholars and Non-Scholars pay up to PHP 500.00 maximum upon enrollment; remaining balances follow CMDI Cashier assessment terms.
+                </p>
+              </div>
+
+              <!-- PHYSICAL REQUIREMENTS CHECKLIST -->
               <div class="form-group mt-12">
-                <label>Documents Checklist (Check lahat ng dala mo na) *</label>
+                <label>Physical Requirements Checklist (Check all items you currently have ready to bring to school) *</label>
                 <div id="cmdi-checklist-box" class="checklist-box"></div>
               </div>
 
@@ -379,49 +424,19 @@
                 <label class="consent-check">
                   <input type="checkbox" id="cmdi_allow_incomplete" />
                   <span>
-                    <strong>May Kulang / To Follow:</strong> May kulang pa akong dokumento pero ipapasa ko sa counter for Registrar evaluation (makikita ng Registrar at ise-send sa Gmail ang follow-up).
+                    <strong>Acknowledge Pending Requirements:</strong> I understand that I have unchecked/missing requirement(s) and must submit them before the catch-up deadline to finalize my enrollment.
                   </span>
                 </label>
               </div>
-
-              <div class="photo-upload-box mt-12">
-                <div class="form-group">
-                  <label for="cmdi_doc_type">Document Photo Type to Upload *</label>
-                  <select id="cmdi_doc_type">
-                    <option value="PSA Birth Certificate">PSA Birth Certificate</option>
-                    <option value="Form 138 / Report Card">Form 138 / Report Card</option>
-                    <option value="Signed Clearance / Grade Evaluation">Signed Clearance / Grade Evaluation</option>
-                    <option value="Transcript of Records (TOR) / Honorable Dismissal">Transcript of Records (TOR) / Honorable Dismissal</option>
-                    <option value="Course Shifting Form &amp; Endorsement">Course Shifting Form &amp; Endorsement</option>
-                    <option value="Validated School ID / Good Moral">Validated School ID / Good Moral</option>
-                  </select>
-                </div>
-
-                <div class="form-group mt-12">
-                  <label for="cmdi_doc_photo">Upload Photo of Required Document (JPG, PNG, WEBP, max 5MB) *</label>
-                  <input type="file" id="cmdi_doc_photo" accept="image/png, image/jpeg, image/webp, image/gif" />
-                  <small class="field-error" id="err-cmdi_doc_photo"></small>
-                </div>
-
-                <div id="cmdi-photo-preview-wrap" class="photo-preview-wrap hidden">
-                  <img id="cmdi-photo-preview" class="photo-preview-img" src="" alt="Document Preview" />
-                  <small class="subtext" id="cmdi-photo-name"></small>
-                </div>
-              </div>
-
-              <label class="consent-check mt-12">
-                <input type="checkbox" id="cmdi_scholar" />
-                <span>I am a <strong>CARD MRI Scholar / DepEd Voucher Grantee</strong> (bring scholarship/voucher proof).</span>
-              </label>
             </div>
 
             <div class="grid-2">
               <div class="form-group">
-                <label for="priority_level">Queue Lane *</label>
+                <label for="priority_level">Assistance Priority *</label>
                 <select id="priority_level" required>
-                  <option value="3">Regular Lane — First Come, First Served</option>
-                  <option value="2">Priority Lane 2 — Graduating / Urgent Clearance</option>
-                  <option value="1">Priority Lane 1 — PWD / Senior Citizen / Pregnant</option>
+                  <option value="3">Regular — Standard Mon–Sat Schedule</option>
+                  <option value="2">Priority 2 — Graduating / Urgent Clearance</option>
+                  <option value="1">Priority 1 — PWD / Senior Citizen / Pregnant</option>
                 </select>
               </div>
 
@@ -445,29 +460,29 @@
             </div>
 
             <button type="submit" id="submit-request-btn" class="btn btn-primary btn-lg">
-              Get My Queue Number
+              Submit &amp; Get My Campus Schedule
             </button>
           </form>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h2>Your Queue Number</h2>
-            <span class="pill pill-green">Instant Slip</span>
+            <h2>Your Claim Pass &amp; Assigned Date</h2>
+            <span class="pill pill-green">Instant Schedule</span>
           </div>
           <div id="ticket-preview" class="ticket-empty">
-            <p>Fill out the form on the left to get your queue number, reference code, verification barcode, and Gmail confirmation.</p>
+            <p>Complete the form on the left to receive your <strong>Express Claim Code</strong>, barcode, assigned <strong>Monday–Saturday campus date (8:00 AM – 5:00 PM)</strong>, and Gmail confirmation.</p>
             <div class="mini-info">
-              <div><strong>Regular Lane:</strong> First Come, First Served</div>
-              <div><strong>Priority Lane:</strong> Served first based on priority level</div>
-              <div><strong>Gmail Alerts:</strong> Updates &amp; missing requirements sent to your Gmail</div>
+              <div><strong>Code-Based Claiming:</strong> Simply state your Claim Code at the Registrar—no waiting in long lines.</div>
+              <div><strong>Physical Documents:</strong> Bring photocopies/originals of all checked items (plus 2x2 pictures if applicable).</div>
+              <div><strong>Cashier Initial Payment:</strong> Up to PHP 500.00 max upon enrollment (or covered by Full Scholarship/Voucher).</div>
             </div>
           </div>
 
           <div class="divider"></div>
-          <h3>Check My Queue Status</h3>
+          <h3>Check My Claim Pass Status</h3>
           <div class="inline-form">
-            <input type="text" id="kiosk-lookup-input" placeholder="Enter Queue # (Q-0001), Ref #, or Student ID" />
+            <input type="text" id="kiosk-lookup-input" placeholder="Enter Claim Code (Q-0001), Ref #, or Student ID" />
             <button type="button" id="kiosk-lookup-btn" class="btn btn-secondary">Check Status</button>
           </div>
           <div id="kiosk-lookup-result" class="lookup-box"></div>
@@ -475,38 +490,6 @@
       </div>
     </section>
     {% endif %}
-
-    <!-- NOW SERVING BOARD -->
-    <section id="tab-monitor" class="tab-panel">
-      <div class="card highlight-card">
-        <div class="card-header wrap-header">
-          <h2>NOW SERVING AT THE COUNTER</h2>
-          <div class="btn-group">
-            <button type="button" id="voice-toggle-btn" class="btn btn-secondary btn-sm">Voice Sound: ON</button>
-            <span class="pill pill-green" id="monitor-refresh-tag"><span class="live-dot"></span> Auto-Updating</span>
-          </div>
-        </div>
-        <div id="now-serving-grid" class="serving-grid"></div>
-      </div>
-
-      <div class="grid-2 mt-16">
-        <div class="card">
-          <div class="card-header">
-            <h2>Priority Lane (Waiting)</h2>
-            <span class="pill pill-amber">PWD / Senior / Graduating</span>
-          </div>
-          <div id="monitor-priority-list" class="queue-list"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Regular Lane (Waiting)</h2>
-            <span class="pill pill-blue">First Come, First Served</span>
-          </div>
-          <div id="monitor-fifo-list" class="queue-list"></div>
-        </div>
-      </div>
-    </section>
 
     <!-- SORTED STUDENTS DIRECTORY (COLLEGE PROGRAMS / SHS / JHS) -->
     <section id="tab-sorted" class="tab-panel">
@@ -519,7 +502,7 @@
           <div class="btn-group">
             <span class="pill pill-blue" id="sorted-total-badge">0 Students</span>
             {% if is_staff %}
-            <button type="button" id="seed-demo-students-btn" class="btn btn-outline btn-sm">+ Load Sample Students</button>
+            <button type="button" id="seed-demo-students-btn" class="btn btn-outline btn-sm">+ Load 200 Demo NPCs</button>
             {% endif %}
           </div>
         </div>
@@ -533,131 +516,148 @@
         </div>
 
         <div class="search-controls mt-12">
-          <input type="text" id="sorted-search-input" placeholder="Search student name, ID, queue #, or program..." />
+          <input type="text" id="sorted-search-input" placeholder="Search student name, ID, Claim Code, or program..." />
           <select id="sorted-program-filter">
             <option value="ALL">All Programs / Strands</option>
           </select>
           <select id="sorted-order-select">
             <option value="asc">Sort: Name A → Z</option>
             <option value="desc">Sort: Name Z → A</option>
-            <option value="queue">Sort: Queue #</option>
+            <option value="queue">Sort: Claim Code</option>
           </select>
         </div>
 
         <div id="sorted-directory-container" class="mt-16">
-          <div class="empty-cell">Loading sorted students...</div>
+          <div class="empty-cell">Loading student directory...</div>
         </div>
       </div>
     </section>
 
     {% if is_staff %}
-    <!-- STAFF COUNTER & RECORDS (Registrar + Admin) -->
+    <!-- STAFF EXPRESS COUNTER & VERIFICATION HUB -->
     <section id="tab-registrar" class="tab-panel active">
       <div class="stats-row">
-        <div class="stat-box"><span class="stat-label">Total Requests</span><strong class="stat-val" id="stat-total">0</strong></div>
-        <div class="stat-box"><span class="stat-label">Waiting</span><strong class="stat-val text-blue" id="stat-waiting">0</strong></div>
-        <div class="stat-box"><span class="stat-label">Being Served</span><strong class="stat-val text-amber" id="stat-serving">0</strong></div>
-        <div class="stat-box"><span class="stat-label">Needs Follow-Up</span><strong class="stat-val text-red" id="stat-followup">0</strong></div>
-        <div class="stat-box"><span class="stat-label">Completed</span><strong class="stat-val text-green" id="stat-completed">0</strong></div>
+        <div class="stat-box"><span class="stat-label">Total Students</span><strong class="stat-val" id="stat-total">0</strong></div>
+        <div class="stat-box"><span class="stat-label">Pending Review</span><strong class="stat-val text-blue" id="stat-waiting">0</strong></div>
+        <div class="stat-box"><span class="stat-label">Needs Follow-Up</span><strong class="stat-val text-amber" id="stat-followup">0</strong></div>
+        <div class="stat-box"><span class="stat-label">Verified / Complete</span><strong class="stat-val text-green" id="stat-completed">0</strong></div>
+        <div class="stat-box"><span class="stat-label">COR Claimed</span><strong class="stat-val text-green" id="stat-claimed">0</strong></div>
         <div class="stat-box"><span class="stat-label">Cancelled</span><strong class="stat-val text-red" id="stat-cancelled">0</strong></div>
       </div>
 
-      <div class="card mt-16">
-        <div class="card-header wrap-header">
-          <div>
-            <h2>Call Next Student &amp; Counter Controls</h2>
-            <p class="subtext">Calls Priority Lane first, then Regular Lane in arrival order.</p>
-          </div>
-          <div class="btn-group">
-            <select id="call-window-select" style="width: auto;">
-              <option value="Window 1">Window 1</option>
-              <option value="Window 2">Window 2</option>
-              <option value="Window 3">Window 3</option>
-            </select>
-            <button id="call-next-btn" class="btn btn-primary btn-lg">Call Next Student</button>
-            {% if is_admin %}
-            <button id="reset-demo-btn" class="btn btn-danger-outline">Clear All Queue</button>
-            {% endif %}
-          </div>
-        </div>
-        <div id="registrar-serving-list" class="serving-grid"></div>
-      </div>
-
+      <!-- EXPRESS CODE COUNTER + SERVICE BREAKDOWN -->
       <div class="grid-2 mt-16">
-        <div class="card">
-          <div class="card-header">
-            <h2>Find Student Record</h2>
-            <span class="pill pill-blue" id="search-meta-badge">Ready</span>
+        <div class="card highlight-card">
+          <div class="card-header wrap-header">
+            <div>
+              <h2>Express Claim Code Counter</h2>
+              <p class="subtext">Enter the student's Claim Code (e.g., Q-0045) for instant verification &amp; COR release</p>
+            </div>
+            <span class="pill pill-blue" id="search-meta-badge">O(1) Hash Lookup</span>
           </div>
           <div class="search-controls">
-            <input type="text" id="reg-search-input" placeholder="Reference #, Queue # (Q-0001), or Student ID..." />
+            <input type="text" id="reg-search-input" placeholder="Claim Code (Q-0001), Ref #, or Student ID..." />
             <select id="reg-search-method">
-              <option value="hash">Instant Search (Queue / Ref # / ID)</option>
-              <option value="binary">Sorted Search</option>
+              <option value="hash">Instant Lookup (Hash Table)</option>
+              <option value="binary">Sorted Search (Binary Search)</option>
             </select>
-            <button id="reg-search-btn" class="btn btn-primary">Find</button>
+            <button id="reg-search-btn" class="btn btn-primary">Lookup</button>
           </div>
-          <div id="reg-search-results" class="mt-12"></div>
+          <div id="reg-search-results" class="mt-12">
+            <div class="subtext">Enter a student's Claim Code to inspect full details, Cashier payment, and release COR in one click.</div>
+          </div>
         </div>
 
         <div class="card">
-          <div class="card-header">
-            <h2>Requests by Service Type</h2>
-            <a href="/api/export/csv" class="btn btn-secondary btn-sm">Download CSV Report</a>
+          <div class="card-header wrap-header">
+            <div>
+              <h2>Requests by Service &amp; Tools</h2>
+              <p class="subtext">Registrar Hours: Mon–Sat, 8:00 AM – 5:00 PM</p>
+            </div>
+            <div class="btn-group">
+              <a href="/api/export/csv" class="btn btn-secondary btn-sm">Export CSV</a>
+              {% if is_admin %}
+              <button id="reset-demo-btn" class="btn btn-danger-outline btn-sm">Clear All Records</button>
+              {% endif %}
+            </div>
           </div>
           <div id="service-breakdown" class="breakdown-list"></div>
         </div>
       </div>
 
+      <!-- ORGANIZED TRIAGE + MON-SAT SCHEDULE STRIP + TABLE -->
       <div class="card mt-16">
         <div class="card-header wrap-header">
           <div>
-            <h2>All Queue Records &amp; History</h2>
-            <p class="subtext">Click <strong>Check Info</strong> to verify requirements, flag missing documents, and notify the student via Gmail</p>
+            <h2>Student Records, Cashier Check &amp; Mon–Sat Schedule</h2>
+            <p class="subtext">Click <strong>Check Info</strong> to inspect all student details, verify Cashier payment (max PHP 500), and send zero-typing Gmail updates</p>
           </div>
-          <div class="filter-bar">
-            <select id="filter-status">
-              <option value="ALL">All Statuses</option>
-              <option value="Waiting">Waiting</option>
-              <option value="Currently Being Served">Currently Being Served</option>
-              <option value="Needs Follow-Up">Needs Follow-Up</option>
-              <option value="Completed">Completed</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-            <select id="filter-type">
-              <option value="ALL">All Service Types</option>
-              {% for stype in service_types %}
-              <option value="{{ stype }}">{{ stype }}</option>
-              {% endfor %}
-            </select>
-            <select id="sort-by">
-              <option value="arrival_seq">Sort: Arrival Order</option>
-              <option value="program">Sort: Program / SHS / JHS</option>
-              <option value="queue_number">Sort: Queue Number</option>
-              <option value="created_at">Sort: Date Submitted</option>
-              <option value="transaction_type">Sort: Service Type</option>
-              <option value="status">Sort: Status</option>
-              <option value="priority_level">Sort: Priority Level</option>
-            </select>
-            <select id="sort-order">
-              <option value="desc">Newest / Z-A</option>
-              <option value="asc">Oldest / A-Z</option>
-            </select>
+          <div class="btn-group">
+            <button type="button" id="seed-demo-reg-btn" class="btn btn-outline btn-sm">+ Load 200 Demo NPCs</button>
+            <button type="button" id="batch-schedule-btn" class="btn btn-primary btn-sm">Auto-Balance Mon–Sat</button>
           </div>
+        </div>
+
+        <!-- FAST TRIAGE PILLS -->
+        <div class="level-pill-row" id="triage-pill-row">
+          <button type="button" class="level-pill triage-pill active" data-triage="ALL">All (<span id="tc-all">0</span>)</button>
+          <button type="button" class="level-pill triage-pill" data-triage="waiting">Pending Review (<span id="tc-waiting">0</span>)</button>
+          <button type="button" class="level-pill triage-pill" data-triage="needs_followup">Needs Follow-Up (<span id="tc-followup">0</span>)</button>
+          <button type="button" class="level-pill triage-pill" data-triage="unpaid_cashier">Pending Cashier (<span id="tc-unpaid">0</span>)</button>
+          <button type="button" class="level-pill triage-pill" data-triage="ready_pickup">Ready to Claim (<span id="tc-ready">0</span>)</button>
+          <button type="button" class="level-pill triage-pill" data-triage="claimed">Claimed (<span id="tc-claimed">0</span>)</button>
+        </div>
+
+        <!-- MONDAY TO SATURDAY CLAIMING CALENDAR STRIP -->
+        <div class="pickup-day-strip mt-12" id="pickup-day-strip">
+          <button type="button" class="pickup-day-pill active" data-day="ALL">All Days (Mon–Sat)</button>
+          <button type="button" class="pickup-day-pill" data-day="Monday">Monday <span class="pd-count" id="pd-Monday">0</span></button>
+          <button type="button" class="pickup-day-pill" data-day="Tuesday">Tuesday <span class="pd-count" id="pd-Tuesday">0</span></button>
+          <button type="button" class="pickup-day-pill" data-day="Wednesday">Wednesday <span class="pd-count" id="pd-Wednesday">0</span></button>
+          <button type="button" class="pickup-day-pill" data-day="Thursday">Thursday <span class="pd-count" id="pd-Thursday">0</span></button>
+          <button type="button" class="pickup-day-pill" data-day="Friday">Friday <span class="pd-count" id="pd-Friday">0</span></button>
+          <button type="button" class="pickup-day-pill" data-day="Saturday">Saturday <span class="pd-count" id="pd-Saturday">0</span></button>
+        </div>
+
+        <div class="filter-bar mt-12">
+          <input type="text" id="reg-table-search" placeholder="Instant filter: Name, Claim Code, Ref #, ID, Program, OR #, or Day..." style="flex: 1; min-width: 220px;" />
+          <select id="filter-status">
+            <option value="ALL">All Statuses</option>
+            <option value="Waiting">Waiting</option>
+            <option value="Needs Follow-Up">Needs Follow-Up</option>
+            <option value="Completed">Completed</option>
+            <option value="Cancelled">Cancelled</option>
+          </select>
+          <select id="filter-type">
+            <option value="ALL">All Service Types</option>
+            {% for stype in service_types %}
+            <option value="{{ stype }}">{{ stype }}</option>
+            {% endfor %}
+          </select>
+          <select id="sort-by">
+            <option value="arrival_seq">Sort: Latest Submission</option>
+            <option value="pickup_day">Sort: Campus Day (Mon–Sat)</option>
+            <option value="program">Sort: Program / SHS / JHS</option>
+            <option value="queue_number">Sort: Claim Code</option>
+            <option value="priority_level">Sort: Priority Level</option>
+            <option value="status">Sort: Status</option>
+          </select>
+          <select id="sort-order">
+            <option value="desc">Newest / Z-A</option>
+            <option value="asc">Oldest / A-Z</option>
+          </select>
         </div>
 
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Queue #</th>
-                <th>Reference #</th>
+                <th>Claim Code</th>
                 <th>Student</th>
-                <th>Service Type</th>
-                <th>Priority</th>
+                <th>Program &amp; Service</th>
+                <th>Scholarship &amp; Cashier</th>
                 <th>Status</th>
-                <th>Window</th>
-                <th>Submitted</th>
+                <th>Mon–Sat Date</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -667,7 +667,7 @@
       </div>
     </section>
 
-    <!-- QUEUE SYSTEM & SPEED TEST -->
+    <!-- DATA STRUCTURES & SPEED TEST -->
     <section id="tab-benchmark" class="tab-panel">
       <div class="card">
         <div class="card-header">
@@ -684,7 +684,7 @@
 
       <div class="grid-2 mt-16">
         <div class="card">
-          <div class="card-header"><h2>Priority Heap Order (Next to Call)</h2><span class="pill pill-amber">Binary Min-Heap</span></div>
+          <div class="card-header"><h2>Priority Heap Order</h2><span class="pill pill-amber">Binary Min-Heap</span></div>
           <div id="visual-heap" class="visual-box"></div>
         </div>
         <div class="card">
@@ -751,7 +751,7 @@
 
       <div class="card mt-16">
         <div class="card-header">
-          <h2>All Registered &amp; Logged-In Accounts</h2>
+          <h2>All Registered &amp; Demo Accounts</h2>
           <button type="button" id="refresh-users-btn" class="btn btn-secondary btn-sm">Refresh List</button>
         </div>
         <div class="table-wrap">
@@ -767,50 +767,43 @@
     {% endif %}
   </main>
 
-  <!-- GCASH-STYLE STICKY MOBILE BOTTOM NAV -->
+  <!-- STICKY MOBILE BOTTOM NAV -->
   <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
     {% if is_staff %}
     <button type="button" class="mnav-btn active js-mobile-nav" data-tab="registrar"><span>📋</span><small>Counter</small></button>
-    <button type="button" class="mnav-btn js-mobile-nav" data-tab="monitor"><span>📺</span><small>Board</small></button>
-    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Students</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Directory</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="benchmark"><span>⚡</span><small>DSA</small></button>
     {% if is_admin %}
     <button type="button" class="mnav-btn js-mobile-nav" data-tab="admin"><span>👥</span><small>Accounts</small></button>
-    {% else %}
-    <button type="button" class="mnav-btn js-mobile-nav" data-tab="benchmark"><span>⚡</span><small>Speed</small></button>
     {% endif %}
     {% else %}
-    <button type="button" class="mnav-btn active js-mobile-nav" data-tab="kiosk"><span>🎫</span><small>Queue</small></button>
-    <button type="button" class="mnav-btn js-mobile-nav" data-tab="monitor"><span>📺</span><small>Board</small></button>
-    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Students</small></button>
-    <button type="button" class="mnav-btn" id="mnav-staff-btn"><span>🔐</span><small>Demo/Staff</small></button>
+    <button type="button" class="mnav-btn active js-mobile-nav" data-tab="kiosk"><span>🎫</span><small>Enroll &amp; Pass</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Directory</small></button>
     {% endif %}
   </nav>
 
-  <!-- IN-SYSTEM ADMIN / STAFF / DEMO LOGIN MODAL -->
+  <!-- RESTRICTED ADMIN / REGISTRAR PIN MODAL (OPENED FROM FOOTER NEXT TO ABOUT) -->
   <div id="staff-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
-    <div class="modal-card" style="max-width: 460px;">
+    <div class="modal-card" style="max-width: 440px;">
       <div class="modal-header">
         <div>
-          <h2 id="staff-modal-title">Admin, Registrar &amp; Demo Switcher</h2>
-          <p class="subtext">1-tap demo switch or authorized personnel login</p>
+          <h2 id="staff-modal-title">Restricted Staff &amp; Admin Portal</h2>
+          <p class="subtext">PIN authentication required</p>
         </div>
-        <button type="button" id="close-staff-login-btn" class="btn btn-secondary btn-sm">✕ Close</button>
+        <button type="button" id="close-staff-login-btn" class="btn btn-secondary btn-sm">Close</button>
       </div>
       <div class="modal-body">
-        <div class="demo-account-box mb-16">
-          <div style="font-weight:700;margin-bottom:6px;">⚡ 1-Tap Demo Switcher</div>
-          <div class="demo-btn-grid">
-            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="student">👨‍🎓 Student</button>
-            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="registrar">📋 Registrar</button>
-            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="admin">🛡️ Admin</button>
-          </div>
+        <div class="restricted-warning-box">
+          <strong>RESTRICTED ACCESS:</strong> For authorized CMDI Administrator and Registrar Personnel only. Unauthorized access attempts are strictly prohibited.
         </div>
-        <div id="staff-login-error" class="auth-alert hidden"></div>
-        <form id="staff-login-form" class="form-stack" novalidate>
+
+        <div id="staff-login-error" class="auth-alert hidden mt-12"></div>
+
+        <form id="staff-login-form" class="form-stack mt-12" novalidate>
           <div class="form-group">
-            <label for="staff-access-code">Access Code (Quick Staff Login)</label>
+            <label for="staff-access-code">Authorized PIN Code *</label>
             <div class="inline-form" style="margin-top: 0;">
-              <input type="password" id="staff-access-code" placeholder="Enter staff / admin access code" />
+              <input type="password" id="staff-access-code" placeholder="Enter authorized PIN code" autocomplete="off" />
               <button type="button" id="toggle-staff-code-btn" class="btn btn-secondary">Show</button>
             </div>
           </div>
@@ -827,21 +820,21 @@
             <input type="password" id="staff-login-password" placeholder="Enter password" />
           </div>
 
-          <button type="submit" class="btn btn-primary btn-lg">Sign In to Staff Portal</button>
+          <button type="submit" class="btn btn-primary btn-lg">Verify PIN &amp; Sign In</button>
         </form>
       </div>
     </div>
   </div>
 
-  <!-- CHECK INFO & REQUIREMENT VERIFICATION MODAL -->
+  <!-- CHECK INFO, CASHIER & AUTO-GMAIL VERIFICATION MODAL -->
   <div id="check-info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="check-info-title">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="check-info-title">Student Transaction &amp; Enrollment Info</h2>
-          <p class="subtext" id="check-info-subtitle">Detailed verification record</p>
+          <h2 id="check-info-title">Student Verification, Cashier &amp; Schedule</h2>
+          <p class="subtext" id="check-info-subtitle">Complete student verification record</p>
         </div>
-        <button type="button" id="close-check-info-btn" class="btn btn-secondary btn-sm">✕ Close</button>
+        <button type="button" id="close-check-info-btn" class="btn btn-secondary btn-sm">Close</button>
       </div>
       <div id="check-info-body" class="modal-body"></div>
     </div>
@@ -852,11 +845,12 @@
       <span><strong>EnrollEase</strong> • Project Team: Christopher Angielo J. Pamer, Carlos Johntyler Pareja, Brix Baquiran • AY 2026–2027</span>
       <span class="footer-links">
         <a href="/about">About</a> •
-        <a href="/privacy">Privacy Policy</a>
+        <a href="/privacy">Privacy Policy</a> •
+        <button type="button" id="open-staff-login-btn" class="footer-staff-link">Staff / Admin</button>
       </span>
     </div>
   </footer>
 
-  <script src="{{ url_for('static', filename='app.js', v='4') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='5') }}"></script>
 </body>
 </html>
