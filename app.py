@@ -39,11 +39,13 @@ from database import (
     get_user_by_email,
     get_user_by_google_sub,
     get_user_by_id,
+    infer_level_and_program,
     init_db,
     insert_notification,
     insert_transaction,
     link_google_sub,
     seed_default_accounts,
+    seed_demo_transactions,
     update_transaction_followup_email,
     update_transaction_followup_photos,
     update_transaction_status,
@@ -228,7 +230,6 @@ def _send_gmail_notification(
 
     errors: List[str] = []
 
-    # 1. Google Apps Script Web App
     webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
     if webhook_url:
         try:
@@ -266,7 +267,6 @@ def _send_gmail_notification(
         except Exception as exc:
             errors.append(f"Gmail webhook error: {exc}")
 
-    # 2. Direct Gmail SMTP
     smtp_email = os.environ.get("SMTP_EMAIL", "").strip()
     smtp_pass = os.environ.get("SMTP_APP_PASSWORD", "").strip()
     if smtp_email and smtp_pass:
@@ -292,7 +292,6 @@ def _send_gmail_notification(
             except Exception as exc:
                 errors.append(f"SMTP error: {exc}")
 
-    # 3. Brevo HTTP API
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     if brevo_key:
         sender_email = os.environ.get("BREVO_SENDER_EMAIL", smtp_email).strip()
@@ -380,10 +379,11 @@ def rebuild_dsa_from_db() -> None:
 
 
 def initialize_system() -> None:
-    """Initialize SQLite tables, default staff/admin accounts, and load real records."""
+    """Initialize SQLite tables, default demo/staff accounts, and sample students if empty."""
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     init_db()
     seed_default_accounts()
+    seed_demo_transactions(force=False)
     with state_lock:
         rebuild_dsa_from_db()
 
@@ -461,7 +461,6 @@ def _compute_queue_position(record: Dict[str, Any]) -> Dict[str, int]:
 
 
 def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
-    """Return the user's latest non-cancelled Enrollment Assistance record (if any)."""
     matches = [
         r
         for r in hash_by_ref.values()
@@ -493,11 +492,16 @@ def _public_board_item(rec: Dict[str, Any], viewer_user_id: int) -> Dict[str, An
         "queue_number": rec["queue_number"],
         "student_name": display_name,
         "transaction_type": rec["transaction_type"],
+        "education_level": rec.get("education_level", ""),
+        "program": rec.get("program", ""),
         "priority_level": rec["priority_level"],
         "status": rec["status"],
         "window_name": rec.get("window_name", ""),
         "is_mine": is_owner,
-    }# ==============================================================================
+    }
+
+
+# ==============================================================================
 # AUTHENTICATION ROUTES
 # ==============================================================================
 @app.route("/login", methods=["GET"])
@@ -534,9 +538,33 @@ def auth_login():
     return jsonify({"message": "Signed in successfully!", "redirect": url_for("home")})
 
 
+@app.route("/auth/demo-login", methods=["POST"])
+def auth_demo_login():
+    """1-Tap Demo Account Sign-In for quick testing on Mobile / iPad / Desktop."""
+    data = request.get_json(silent=True) or {}
+    role = str(data.get("role", "student")).strip().lower()
+    demo_emails = {
+        "student": "student@enrollease.edu",
+        "registrar": "registrar@enrollease.edu",
+        "admin": "admin@enrollease.edu",
+    }
+    target_email = demo_emails.get(role)
+    if not target_email:
+        return jsonify({"error": "Invalid demo role."}), 400
+
+    user = get_user_by_email(target_email)
+    if user is None:
+        seed_default_accounts()
+        user = get_user_by_email(target_email)
+    if user is None:
+        return jsonify({"error": "Demo account unavailable."}), 404
+
+    _set_user_session(user)
+    return jsonify({"message": f"Signed in as Demo {role.title()}!", "redirect": url_for("home")})
+
+
 @app.route("/auth/staff-login", methods=["POST"])
 def auth_staff_login():
-    """In-system login endpoint for Admin and Registrar Staff."""
     data = request.get_json(silent=True) or {}
     access_code = str(data.get("access_code", "")).strip()
     email = str(data.get("email", "")).strip().lower()
@@ -568,7 +596,6 @@ def auth_staff_login():
 
 @app.route("/auth/signup", methods=["POST"])
 def auth_signup():
-    """Public registration creates Student accounts only (Student ID is optional)."""
     data = request.get_json(silent=True) or {}
     full_name = str(data.get("full_name", "")).strip()
     email = str(data.get("email", "")).strip().lower()
@@ -659,7 +686,7 @@ def logout():
 
 
 # ==============================================================================
-# QUEUE & TRANSACTION ROUTES
+# QUEUE, SORTED DIRECTORY & TRANSACTION ROUTES
 # ==============================================================================
 def _create_new_request(
     student_id: str,
@@ -671,6 +698,8 @@ def _create_new_request(
     followup_email: str = "",
     verified_docs: Optional[List[str]] = None,
     missing_docs: Optional[List[str]] = None,
+    education_level: str = "",
+    program: str = "",
 ) -> Dict[str, Any]:
     seq = get_next_arrival_seq()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -682,6 +711,7 @@ def _create_new_request(
         queue_number = f"Q-{seq:04d}"
         reference_number = f"REF-{datetime.now().strftime('%Y%m%d')}-{seq:04d}"
 
+    inferred_lvl, inferred_prog = infer_level_and_program(program, notes, transaction_type)
     clean_sid = student_id.strip().upper() or "N/A"
     record = {
         "arrival_seq": seq,
@@ -701,6 +731,8 @@ def _create_new_request(
         "missing_docs": list(missing_docs or []),
         "admin_remarks": "",
         "followup_photos": [],
+        "education_level": education_level or inferred_lvl,
+        "program": program or inferred_prog,
         "created_at": now_str,
         "updated_at": now_str,
     }
@@ -720,6 +752,96 @@ def home() -> str:
     )
 
 
+@app.route("/api/sorted-students", methods=["GET"])
+@login_required
+def api_sorted_students():
+    """Returns students sorted per Education Level (College / SHS / JHS / TESDA) and Program via Merge Sort."""
+    level_filter = request.args.get("level", "ALL").strip()
+    program_filter = request.args.get("program", "ALL").strip()
+    search_q = request.args.get("q", "").strip().lower()
+    sort_order = request.args.get("order", "asc").strip().lower()
+
+    current_user = session["user"]
+    is_staff = current_user.get("role") in ("registrar", "admin")
+    viewer_id = current_user.get("id")
+
+    level_rank = {"College": 1, "SHS": 2, "JHS": 3, "TESDA": 4, "Other Services": 5}
+
+    with state_lock:
+        all_records = list(hash_by_ref.values())
+
+    enriched: List[Dict[str, Any]] = []
+    available_programs: Dict[str, List[str]] = {}
+
+    for rec in all_records:
+        lvl, prog = infer_level_and_program(rec.get("program", ""), rec.get("notes", ""), rec.get("transaction_type", ""))
+        available_programs.setdefault(lvl, [])
+        if prog and prog not in available_programs[lvl]:
+            available_programs[lvl].append(prog)
+
+        if level_filter != "ALL" and lvl.lower() != level_filter.lower():
+            continue
+        if program_filter != "ALL" and prog.lower() != program_filter.lower():
+            continue
+
+        is_mine = rec.get("user_id") == viewer_id
+        display_name = rec["student_name"] if (is_staff or is_mine) else _mask_student_name(rec["student_name"])
+
+        if search_q:
+            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl}".lower()
+            if search_q not in hay:
+                continue
+
+        enriched.append(
+            {
+                "queue_number": rec["queue_number"],
+                "reference_number": rec["reference_number"],
+                "student_id": rec["student_id"] if (is_staff or is_mine) else "•••",
+                "student_name": display_name,
+                "education_level": lvl,
+                "program": prog,
+                "transaction_type": rec["transaction_type"],
+                "priority_level": rec["priority_level"],
+                "status": rec["status"],
+                "window_name": rec.get("window_name", ""),
+                "is_mine": is_mine,
+            }
+        )
+
+    if sort_order == "queue":
+        sorted_list = merge_sort(
+            enriched,
+            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["queue_number"]),
+        )
+    elif sort_order == "desc":
+        sorted_list = merge_sort(
+            enriched,
+            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["student_name"].lower()),
+            reverse=True,
+        )
+    else:
+        sorted_list = merge_sort(
+            enriched,
+            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["student_name"].lower()),
+        )
+
+    grouped: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    for item in sorted_list:
+        grouped.setdefault(item["education_level"], {}).setdefault(item["program"], []).append(item)
+
+    for lvl in available_programs:
+        available_programs[lvl] = merge_sort(available_programs[lvl], key_func=lambda s: s.upper())
+
+    return jsonify(
+        {
+            "total": len(sorted_list),
+            "grouped": grouped,
+            "programs_by_level": available_programs,
+            "is_staff": is_staff,
+        }
+    )
+
+
 @app.route("/api/state", methods=["GET"])
 @login_required
 def api_get_state():
@@ -735,6 +857,7 @@ def api_get_state():
         "transaction_type": lambda r: r["transaction_type"],
         "status": lambda r: r["status"],
         "priority_level": lambda r: (r["priority_level"], r["arrival_seq"]),
+        "program": lambda r: (r.get("education_level", ""), r.get("program", ""), r["student_name"].lower()),
     }
     key_func = valid_sort_keys.get(sort_by, valid_sort_keys["arrival_seq"])
     reverse = order.lower() == "desc"
@@ -911,6 +1034,8 @@ def api_create_request():
     student_name = str(data.get("student_name", "")).strip()
     transaction_type = str(data.get("transaction_type", "")).strip()
     notes = str(data.get("notes", "")).strip()
+    program = str(data.get("program", "")).strip()
+    education_level = str(data.get("education_level", "")).strip()
     followup_email = str(data.get("followup_email", "")).strip().lower() or current_user.get("email", "").lower()
 
     checked_docs = data.get("checked_docs") if isinstance(data.get("checked_docs"), list) else []
@@ -955,6 +1080,8 @@ def api_create_request():
             followup_email=followup_email,
             verified_docs=[],
             missing_docs=[str(x) for x in missing_docs],
+            education_level=education_level,
+            program=program,
         )
         position_info = _compute_queue_position(record)
 
@@ -1097,7 +1224,6 @@ def api_followup_upload(reference_number: str):
 @app.route("/api/requests/<reference_number>/verify", methods=["POST"])
 @staff_required
 def api_verify_request(reference_number: str):
-    """Admin/Registrar saves missing/verified requirements, remarks, and sends Gmail notification."""
     data = request.get_json(silent=True) or {}
     action = str(data.get("action", "follow_up")).strip().lower()
     verified_docs = [str(x) for x in (data.get("verified_docs") or []) if str(x).strip()]
@@ -1409,6 +1535,8 @@ def api_export_csv():
             "Reference Number",
             "Student ID",
             "Student Name",
+            "Level",
+            "Program / Strand",
             "Follow-Up Gmail",
             "Service Type",
             "Priority",
@@ -1422,12 +1550,15 @@ def api_export_csv():
         ]
     )
     for r in records:
+        lvl, prog = infer_level_and_program(r.get("program", ""), r.get("notes", ""), r.get("transaction_type", ""))
         writer.writerow(
             [
                 r["queue_number"],
                 r["reference_number"],
                 r["student_id"],
                 r["student_name"],
+                lvl,
+                prog,
                 r.get("followup_email", ""),
                 r["transaction_type"],
                 r["priority_label"],
@@ -1528,6 +1659,15 @@ def api_run_benchmark():
         )
 
     return jsonify({"benchmarks": benchmark_results})
+
+
+@app.route("/api/demo/seed", methods=["POST"])
+@staff_required
+def api_seed_demo():
+    with state_lock:
+        added = seed_demo_transactions(force=True)
+        rebuild_dsa_from_db()
+    return jsonify({"message": f"Loaded {added} sample students across College, SHS, and JHS!"})
 
 
 @app.route("/api/queue/clear", methods=["POST"])
