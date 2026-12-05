@@ -2,12 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Sign In — EnrollEase</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body class="auth-body page-fade">
-  <!-- ANIMATED FLOATING BACKGROUND ORBS -->
   <div class="auth-bg-orbs" aria-hidden="true">
     <div class="auth-orb auth-orb-1"></div>
     <div class="auth-orb auth-orb-2"></div>
@@ -16,7 +15,7 @@
   <!-- SPLASH SCREEN INTRO -->
   <div id="splash-screen" class="splash-screen">
     <div class="splash-content">
-      <div class="splash-logo">EE</div>
+      <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="splash-logo-img" />
       <h1 class="splash-title">EnrollEase</h1>
       <p class="splash-sub">CMDI Student Enrollment &amp; Registrar Queue System</p>
       <div class="splash-loader">
@@ -27,7 +26,7 @@
 
   <div class="auth-wrapper">
     <div class="auth-brand">
-      <div class="brand-logo auth-logo">EE</div>
+      <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="brand-logo-img auth-logo-img" />
       <div>
         <h1>EnrollEase</h1>
         <p>CMDI Student Enrollment &amp; Registrar Queue System</p>
@@ -62,6 +61,19 @@
           <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">Sign In</button>
         </form>
 
+        <!-- 1-TAP DEMO ACCOUNTS FOR FAST TESTING -->
+        <div class="demo-account-box">
+          <div style="font-weight: 700; margin-bottom: 6px;">⚡ Quick Demo Accounts (1-Tap Test)</div>
+          <div class="demo-btn-grid">
+            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="student">👨‍🎓 Student</button>
+            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="registrar">📋 Registrar</button>
+            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="admin">🛡️ Admin</button>
+          </div>
+          <small style="display:block; margin-top:6px; color: var(--muted);">
+            student@enrollease.edu / registrar@enrollease.edu / admin@enrollease.edu
+          </small>
+        </div>
+
         <div class="auth-divider"><span>OR</span></div>
 
         <a href="/auth/google" id="google-login-link" class="google-btn">
@@ -75,7 +87,7 @@
         </a>
       </div>
 
-      <!-- 2. SIGN UP (STUDENT ID IS OPTIONAL) -->
+      <!-- 2. SIGN UP -->
       <form id="signup-form" class="form-stack auth-panel" novalidate>
         <div class="demo-account-box">
           Create a student account to auto-fill your details and track your queue faster. <strong>Student ID is optional.</strong>
@@ -176,6 +188,30 @@
       errorBox.textContent = "";
       errorBox.classList.add("hidden");
     }
+
+    document.querySelectorAll(".js-demo-login").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        clearAuthError();
+        btn.disabled = true;
+        try {
+          const res = await fetch("/auth/demo-login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: btn.dataset.role }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            showAuthError(data.error || "Demo login failed.");
+            btn.disabled = false;
+            return;
+          }
+          navigateWithFade(data.redirect || "/");
+        } catch {
+          showAuthError("Network error during demo login.");
+          btn.disabled = false;
+        }
+      });
+    });
 
     function setFieldError(inputId, errId, msg) {
       const input = document.getElementById(inputId);
