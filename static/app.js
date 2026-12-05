@@ -1,4 +1,4 @@
-/* app.js - Frontend Controller for EnrollEase (Live vs Demo Isolation + Staff-Only Directory) */
+/* app.js - Frontend Controller for EnrollEase */
 
 window.addEventListener("load", () => {
   const splash = document.getElementById("splash-screen");
@@ -81,7 +81,7 @@ function formatPeso(val) {
 }
 
 // =========================================================================
-// RESTRICTED ADMIN / REGISTRAR PIN MODAL
+// RESTRICTED STAFF / ADMIN PIN MODAL
 // =========================================================================
 function openStaffLoginModal() {
   const modal = document.getElementById("staff-login-modal");
@@ -169,50 +169,7 @@ if (staffLoginForm) {
 }
 
 // =========================================================================
-// LIVE WORK MODE <-> DEMO SANDBOX (200 NPCs) TOGGLE FOR STAFF / ADMIN
-// =========================================================================
-async function toggleDemoMode(enableDemo) {
-  try {
-    const res = await fetch("/api/demo/mode", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ demo_mode: enableDemo }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok) {
-      showToast(data.error || "Failed to switch mode.", true);
-      return;
-    }
-    recordsCacheByRef.clear();
-    sortedFolderState.programKey = null;
-    sortedFolderState.statusGroup = null;
-    showToast(data.message || "Mode switched.");
-    await loadState();
-    await loadSortedStudents();
-    if (document.getElementById("admin-users-tbody")) loadAdminUsers();
-  } catch {
-    showToast("Network error switching mode.", true);
-  }
-}
-
-const topDemoToggleBtn = document.getElementById("toggle-demo-mode-btn");
-if (topDemoToggleBtn) {
-  topDemoToggleBtn.addEventListener("click", () => {
-    const currentlyDemo = topDemoToggleBtn.dataset.demo === "1";
-    toggleDemoMode(!currentlyDemo);
-  });
-}
-
-const bannerDemoToggleBtn = document.getElementById("banner-toggle-demo-btn");
-if (bannerDemoToggleBtn) {
-  bannerDemoToggleBtn.addEventListener("click", () => {
-    const currentlyDemo = topDemoToggleBtn?.dataset.demo === "1";
-    toggleDemoMode(!currentlyDemo);
-  });
-}
-
-// =========================================================================
-// STRICT VALIDATORS (100% ENGLISH, MAX PHP 500 INITIAL PAYMENT)
+// FORM VALIDATORS
 // =========================================================================
 function setFieldError(inputId, errId, msg) {
   const input = document.getElementById(inputId);
@@ -231,7 +188,7 @@ function setFieldError(inputId, errId, msg) {
 function validateHumanName(val, label = "Name") {
   const s = String(val || "").trim();
   if (s.length < 3) return `${label} must be at least 3 characters.`;
-  if (/\d/.test(s)) return `${label} must NOT contain numbers (0-9).`;
+  if (/\d/.test(s)) return `${label} must not contain numbers.`;
   if (!/^[A-Za-zÀ-ÿÑñ\s.,'-]+$/.test(s)) return `${label} can only contain letters, spaces, commas, periods, and hyphens.`;
   if ((s.match(/[A-Za-zÀ-ÿÑñ]/g) || []).length < 2) return `Please enter a valid ${label.toLowerCase()}.`;
   return "";
@@ -261,7 +218,7 @@ function updateStudentIdRequirement() {
   const label = document.getElementById("student_id_label");
   const input = document.getElementById("student_id");
   if (label) label.textContent = "Student ID (Optional)";
-  if (input) input.placeholder = "Optional (e.g., 2025-00410)";
+  if (input) input.placeholder = "e.g., 2025-00410";
 }
 
 function toggleConcernBox() {
@@ -286,7 +243,7 @@ if (studentNameInput) {
     setFieldError(
       "student_name",
       "err-student_name",
-      /\d/.test(studentNameInput.value) ? "Full name must NOT contain numbers (0-9)." : ""
+      /\d/.test(studentNameInput.value) ? "Full name must not contain numbers." : ""
     );
   });
 }
@@ -297,7 +254,7 @@ if (guardianInput) {
     setFieldError(
       "cmdi_guardian",
       "err-cmdi_guardian",
-      /\d/.test(guardianInput.value) ? "Guardian name must NOT contain numbers (0-9)." : ""
+      /\d/.test(guardianInput.value) ? "Guardian name must not contain numbers." : ""
     );
   });
 }
@@ -351,7 +308,7 @@ function updateCashierControls() {
     fieldsWrap.classList.add("hidden");
     if (amtEl) amtEl.value = "0";
     if (noteEl) {
-      noteEl.textContent = "Full Scholar / DepEd Voucher selected: Tuition and initial enrollment downpayment are covered upon voucher/scholarship verification.";
+      noteEl.textContent = "Full Scholar / DepEd Voucher selected: Tuition and initial enrollment downpayment are covered upon scholarship verification.";
     }
     return;
   }
@@ -361,8 +318,8 @@ function updateCashierControls() {
   fieldsWrap.classList.toggle("hidden", !showPaidFields);
   if (noteEl) {
     noteEl.textContent = scholEl.value === "Half Scholar (50%)"
-      ? "Half Scholar (50% tuition discount): Initial enrollment payment is up to PHP 500.00 maximum upon enrollment."
-      : "Regular Student (Not Scholar): Initial enrollment payment is up to PHP 500.00 maximum upon enrollment.";
+      ? "Half Scholar (50% tuition discount): Initial enrollment downpayment is up to PHP 500.00 maximum upon enrollment."
+      : "Initial enrollment downpayment is up to PHP 500.00 maximum upon enrollment; remaining balances follow CMDI Cashier assessment terms.";
   }
 }
 
@@ -464,7 +421,7 @@ function getAllReqsForRecord(r, info) {
 }
 
 // =========================================================================
-// CHECK INFO, CASHIER & ZERO-TYPING AUTO-GMAIL VERIFICATION MODAL
+// CHECK INFO, CASHIER & NOTIFICATION VERIFICATION MODAL
 // =========================================================================
 function ensureCheckInfoModal() {
   let modal = document.getElementById("check-info-modal");
@@ -510,17 +467,17 @@ function updateAutoEmailPreview(r) {
 
   if (isComplete) {
     previewBox.innerHTML = `
-      <strong>Auto-Generated Email Preview (Complete &amp; Ready):</strong><br/>
-      "Hello ${escapeHtml(r.student_name)}, your ${escapeHtml(r.transaction_type)} (${escapeHtml(r.queue_number)}) is verified!
+      <strong>Email Notification Preview (Complete &amp; Ready):</strong><br/>
+      "Hello ${escapeHtml(r.student_name)}, your ${escapeHtml(r.transaction_type)} (${escapeHtml(r.queue_number)}) is verified.
       Cashier: ${escapeHtml(cashierTxt)}. Please visit the CMDI Registrar on <strong>${escapeHtml(pickupDay)} (${escapeHtml(pickupTime)})</strong>
       and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong> to claim: <strong>${escapeHtml(pickupItems)}</strong>."
     `;
   } else {
     const missingLine = missingDocs.length > 0
-      ? `Remaining missing requirement(s): <strong>${escapeHtml(missingDocs.join(", "))}</strong>.`
+      ? `Remaining requirement(s): <strong>${escapeHtml(missingDocs.join(", "))}</strong>.`
       : "All listed documents checked.";
     previewBox.innerHTML = `
-      <strong>Auto-Generated Email Preview (Follow-Up / Catch-Up Notice):</strong><br/>
+      <strong>Email Notification Preview (Follow-Up Notice):</strong><br/>
       "Hello ${escapeHtml(r.student_name)}, your ${escapeHtml(r.transaction_type)} (${escapeHtml(r.queue_number)}) requires follow-up.
       ${missingLine} Cashier: ${escapeHtml(cashierTxt)}.
       Please submit remaining items on or before <strong>${escapeHtml(deadline)}</strong> (Mon–Sat, 8:00 AM – 5:00 PM)."
@@ -578,12 +535,12 @@ function openCheckInfoModal(refNumber) {
           <div class="info-kv"><span>Course / Program</span><strong>${escapeHtml(info.course || r.program || "—")}</strong></div>
           <div class="info-kv"><span>Year / Grade Level</span><strong>${escapeHtml(info.yearLevel || "—")}</strong></div>
           <div class="info-kv"><span>Contact &amp; Guardian</span><strong>${escapeHtml(info.contact || "—")}</strong></div>
-          <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type || info.scholar || "Not Scholar")}</strong></div>
+          <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type || info.scholar || "Regular / Non-Scholar")}</strong></div>
         </div>
       </div>`
     : `
       <div class="info-section-box mt-12">
-        <h4>Transaction Notes / Details</h4>
+        <h4>Transaction Details</h4>
         <p class="mt-12">${r.notes ? escapeHtml(r.notes) : `<span class="subtext">No additional details provided.</span>`}</p>
       </div>`;
 
@@ -607,13 +564,13 @@ function openCheckInfoModal(refNumber) {
   const adminVerifyHtml =
     !isCancelled
       ? `<div class="info-section-box mt-12" style="border-color: var(--orange-bright); background: #fffaf5;">
-           <h4>Cashier Payment, Physical Checklist &amp; Zero-Typing Gmail Notification</h4>
-           <p class="subtext">Simply check/uncheck verified items and Cashier payment below. The system automatically composes the Gmail update for <code>${escapeHtml(r.followup_email || "student")}</code>.</p>
+           <h4>Cashier Payment, Requirements &amp; Email Notification</h4>
+           <p class="subtext">Review verified items and Cashier status below. An email notification will be generated for <code>${escapeHtml(r.followup_email || "student")}</code>.</p>
 
            <div class="info-section-box mt-12" style="background:#fff;">
              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
                <strong>Cashier Initial Payment Verification (Max PHP 500.00)</strong>
-               <span class="pill ${r.cashier_verified ? "pill-green" : "pill-amber"}">${escapeHtml(r.scholarship_type || "Not Scholar")}</span>
+               <span class="pill ${r.cashier_verified ? "pill-green" : "pill-amber"}">${escapeHtml(r.scholarship_type || "Regular / Non-Scholar")}</span>
              </div>
              <div class="grid-2 mt-12">
                <div class="form-group">
@@ -627,7 +584,7 @@ function openCheckInfoModal(refNumber) {
              </div>
              <label class="consent-check mt-12">
                <input type="checkbox" id="adm-cashier-verified" ${r.cashier_verified ? "checked" : ""} />
-               <span><strong>Cashier Payment Verified</strong> (Check if initial payment or full scholarship/voucher is cleared)</span>
+               <span><strong>Cashier Payment Verified</strong> (Initial payment or scholarship/voucher cleared)</span>
              </label>
            </div>
 
@@ -658,19 +615,19 @@ function openCheckInfoModal(refNumber) {
            <div id="admin-auto-preview" class="auto-preview-box mt-12"></div>
 
            <div class="form-group mt-12">
-             <label for="admin-verify-remarks">Optional Extra Note (Leave blank to use 100% auto-generated message)</label>
-             <input type="text" id="admin-verify-remarks" placeholder="Optional additional note..." />
+             <label for="admin-verify-remarks">Additional Note (Optional)</label>
+             <input type="text" id="admin-verify-remarks" placeholder="Add an optional note for the student..." />
            </div>
 
            <div class="btn-group mt-12">
              <button type="button" class="btn btn-secondary btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="follow_up" style="background: var(--amber-bg); color: #92400e; border: 1px solid #f59e0b;">
-               Send Follow-Up List to Gmail
+               Send Follow-Up Notice
              </button>
              <button type="button" class="btn btn-success btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="complete">
-               Confirm Complete &amp; Notify Gmail
+               Mark Complete &amp; Notify
              </button>
              <button type="button" class="btn btn-primary btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="complete" data-next="1">
-               Approve &amp; Next Student →
+               Approve &amp; Next →
              </button>
              <button type="button" class="btn btn-outline btn-sm js-toggle-claim-btn" data-ref="${escapeHtml(r.reference_number)}" data-claimed="${r.pickup_claimed ? "0" : "1"}">
                ${r.pickup_claimed ? "Unmark Claimed" : "Mark COR Claimed ✓"}
@@ -691,8 +648,8 @@ function openCheckInfoModal(refNumber) {
         <div class="info-kv"><span>Reference Code</span><code>${escapeHtml(r.reference_number)}</code></div>
         <div class="info-kv"><span>Student Name</span><strong>${escapeHtml(r.student_name)}</strong></div>
         <div class="info-kv"><span>Student ID</span><strong>${escapeHtml(r.student_id)}</strong></div>
-        <div class="info-kv"><span>Level / Program</span><strong>${escapeHtml(r.education_level || "—")} • ${escapeHtml(r.program || "—")}</strong></div>
-        <div class="info-kv"><span>Gmail</span><strong>${escapeHtml(r.followup_email || "—")}</strong></div>
+        <div class="info-kv"><span>Level / Program</span><strong>${escapeHtml(info.course || r.program || "—")} (${escapeHtml(r.education_level || "—")})</strong></div>
+        <div class="info-kv"><span>Email</span><strong>${escapeHtml(r.followup_email || "—")}</strong></div>
         <div class="info-kv"><span>Service Type</span><strong>${escapeHtml(r.transaction_type)}</strong></div>
         <div class="info-kv"><span>Campus Date</span><strong>${escapeHtml(r.pickup_day ? `${r.pickup_day}, ${r.pickup_date}` : "Not Scheduled")}</strong></div>
         <div class="info-kv"><span>Priority</span><div>${priorityPill(r.priority_level)}</div></div>
@@ -730,6 +687,14 @@ document.addEventListener("click", (e) => {
     closeStaffLoginModal();
   }
 });
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeCheckInfoModal();
+    closeStaffLoginModal();
+  }
+});
+
 // =========================================================================
 // STUDENT DIGITAL CLAIM PASS & SCHEDULE TRACKER
 // =========================================================================
@@ -832,13 +797,13 @@ function renderStudentEnrollmentTracker(data) {
       turnAlert.innerHTML = `<strong>Enrollment Finalized &amp; Claimed!</strong> You have claimed your ${escapeHtml(r.pickup_items || "COR")}.`;
     } else if (r.status === "Completed") {
       turnAlert.className = "turn-alert turn-now";
-      turnAlert.innerHTML = `<strong>Ready for School Claiming!</strong> Visit the CMDI Registrar on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
+      turnAlert.innerHTML = `<strong>Ready for Claiming:</strong> Visit the CMDI Registrar on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
     } else if (r.status === "Needs Follow-Up" || missingSet.size > 0) {
       turnAlert.className = "turn-alert turn-followup";
-      turnAlert.innerHTML = `<strong>Catch-Up Required:</strong> You have ${missingSet.size} remaining physical requirement(s) to submit on or before <strong>${escapeHtml(r.catchup_deadline || "Saturday")}</strong> to finalize your enrollment.`;
+      turnAlert.innerHTML = `<strong>Follow-Up Required:</strong> You have ${missingSet.size} remaining physical requirement(s) to submit on or before <strong>${escapeHtml(r.catchup_deadline || "Saturday")}</strong> to finalize your enrollment.`;
     } else {
       turnAlert.className = "turn-alert turn-soon";
-      turnAlert.innerHTML = `<strong>Scheduled for Physical Submission:</strong> Bring your physical photocopies and originals on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
+      turnAlert.innerHTML = `<strong>Scheduled for Submission:</strong> Bring your physical photocopies and originals on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
     }
   }
 
@@ -856,7 +821,7 @@ function renderStudentEnrollmentTracker(data) {
       ${
         r.catchup_deadline
           ? `<div class="mt-12" style="color:var(--red);font-size:0.84rem;font-weight:700;">
-               Catch-Up Deadline for Pending Items / Payment: ${escapeHtml(r.catchup_deadline)}
+               Submission Deadline for Pending Items / Payment: ${escapeHtml(r.catchup_deadline)}
              </div>`
           : ""
       }
@@ -871,7 +836,7 @@ function renderStudentEnrollmentTracker(data) {
         <span class="pill ${isCleared ? "pill-green" : "pill-amber"}">${isCleared ? "Cashier Verified ✓" : "Pending Cashier"}</span>
       </div>
       <div class="info-kv-grid mt-12">
-        <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong></div>
+        <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type && r.scholarship_type !== "Not Scholar" ? r.scholarship_type : "Regular / Non-Scholar")}</strong></div>
         <div class="info-kv"><span>Initial Payment</span><strong>${escapeHtml(formatPeso(r.amount_paid))}</strong></div>
         <div class="info-kv"><span>Payment Status</span><strong>${escapeHtml(r.payment_status || "Unpaid")}</strong></div>
         <div class="info-kv"><span>Official Receipt #</span><strong>${escapeHtml(r.or_number || "Pay at Cashier")}</strong></div>
@@ -884,7 +849,7 @@ function renderStudentEnrollmentTracker(data) {
       <div><strong>Student:</strong> ${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</div>
       ${info.campus ? `<div><strong>Campus:</strong> ${escapeHtml(info.campus)}</div>` : ""}
       ${(info.course || r.program) ? `<div><strong>Program / Level:</strong> ${escapeHtml(info.course || r.program)} (${escapeHtml(info.yearLevel || "—")})</div>` : ""}
-      <div><strong>Gmail:</strong> ${escapeHtml(r.followup_email || "—")}</div>
+      <div><strong>Email:</strong> ${escapeHtml(r.followup_email || "—")}</div>
       <div><strong>Submitted:</strong> ${escapeHtml(r.created_at)}</div>
     `;
   }
@@ -920,7 +885,7 @@ function renderStudentEnrollmentTracker(data) {
           if (r.status === "Completed" || (!missingSet.has(req) && verifiedSet.has(req))) {
             return `<div class="tracker-req-row req-ok"><span>✓ ${escapeHtml(req)}</span><span class="pill pill-green">${r.status === "Completed" ? "Verified" : "Ready to Bring"}</span></div>`;
           }
-          return `<div class="tracker-req-row req-miss"><span>⚠ ${escapeHtml(req)}</span><span class="pill pill-red">Missing — Must Catch Up</span></div>`;
+          return `<div class="tracker-req-row req-miss"><span>⚠ ${escapeHtml(req)}</span><span class="pill pill-red">Pending Submission</span></div>`;
         })
         .join("");
     }
@@ -937,7 +902,7 @@ function renderStudentEnrollmentTracker(data) {
           <div class="notif-item">
             <div class="notif-head">
               <strong>${escapeHtml(n.title)}</strong>
-              <span class="pill ${n.email_sent ? "pill-green" : "pill-blue"}">${n.email_sent ? "Gmail Sent ✓" : "In-App"}</span>
+              <span class="pill ${n.email_sent ? "pill-green" : "pill-blue"}">${n.email_sent ? "Email Sent ✓" : "In-App"}</span>
             </div>
             <div class="subtext">${escapeHtml(n.message)}</div>
             <small class="subtext">${escapeHtml(n.created_at)}</small>
@@ -961,7 +926,7 @@ if (toggleOtherServiceBtn) {
     } else {
       delete grid.dataset.userExpanded;
       grid.classList.add("hidden");
-      toggleOtherServiceBtn.textContent = "Request Other Service (COR / TOR / Inquiry)";
+      toggleOtherServiceBtn.textContent = "Request Other Service";
     }
   });
 }
@@ -984,10 +949,10 @@ if (saveEmailBtn) {
         body: JSON.stringify({ followup_email: email }),
       });
       const data = await safeJson(res);
-      showToast(res.ok ? (data.message || "Follow-up Gmail updated!") : (data.error || "Failed to update Gmail."), !res.ok);
+      showToast(res.ok ? (data.message || "Notification email updated!") : (data.error || "Failed to update email."), !res.ok);
       if (res.ok) loadState();
     } catch {
-      showToast("Network error updating Gmail.", true);
+      showToast("Network error updating email.", true);
     }
   });
 }
@@ -1107,8 +1072,9 @@ function initAutoSlideNavTabs() {
   requestAnimationFrame(step);
 }
 initAutoSlideNavTabs();
+
 // =========================================================================
-// STAFF-ONLY STUDENT DIRECTORY (PROGRAM FOLDERS -> COMPLETE / PENDING -> YR)
+// STUDENT ENROLLMENT DIRECTORY (PROGRAM FOLDERS -> COMPLETE / PENDING -> YR)
 // =========================================================================
 let activeSortedLevel = "ALL";
 let latestSortedPayload = null;
@@ -1149,7 +1115,7 @@ function renderSortedFolderView() {
   const searchVal = document.getElementById("sorted-search-input")?.value.trim() || "";
 
   if (students.length === 0) {
-    container.innerHTML = `<div class="empty-cell">No students found in this mode/filter yet.</div>`;
+    container.innerHTML = `<div class="empty-cell">No student records found.</div>`;
     return;
   }
 
@@ -1249,7 +1215,7 @@ function renderSortedFolderView() {
             <span class="status-box-title">Complete (Verified)</span>
             <strong class="status-box-count">${completeList.length}</strong>
           </div>
-          <p class="subtext">Click to view verified students by year level</p>
+          <p class="subtext">View verified students by year level</p>
           <div class="folder-stats">${buildYearSummary(completeList)}</div>
         </button>
 
@@ -1258,7 +1224,7 @@ function renderSortedFolderView() {
             <span class="status-box-title">Pending / Not Complete</span>
             <strong class="status-box-count">${incompleteList.length}</strong>
           </div>
-          <p class="subtext">Click to view pending or follow-up students by year level</p>
+          <p class="subtext">View pending or follow-up students by year level</p>
           <div class="folder-stats">${buildYearSummary(incompleteList)}</div>
         </button>
       </div>
@@ -1475,30 +1441,6 @@ function renderRegistrar(data) {
   const totalEl = document.getElementById("stat-total");
   if (!totalEl) return;
 
-  const isDemo = Boolean(data.demo_mode);
-  const topBtn = document.getElementById("toggle-demo-mode-btn");
-  const bannerBtn = document.getElementById("banner-toggle-demo-btn");
-  const bannerTitle = document.getElementById("staff-mode-title");
-  const bannerSub = document.getElementById("staff-mode-sub");
-
-  if (topBtn) {
-    topBtn.dataset.demo = isDemo ? "1" : "0";
-    topBtn.textContent = isDemo ? "Exit Demo (Go Live)" : "Demo Sandbox (200 NPCs)";
-    topBtn.className = `btn btn-sm ${isDemo ? "btn-primary" : "btn-secondary"}`;
-  }
-  if (bannerBtn) {
-    bannerBtn.textContent = isDemo ? "Switch Back to Live Work Mode" : "Open Demo Sandbox (200 NPCs)";
-    bannerBtn.className = `btn btn-sm ${isDemo ? "btn-outline" : "btn-primary"}`;
-  }
-  if (bannerTitle) {
-    bannerTitle.textContent = isDemo ? "DEMO SANDBOX ACTIVE (200 NPCs)" : "LIVE WORK MODE (Real Students Only — 0 NPCs)";
-  }
-  if (bannerSub) {
-    bannerSub.textContent = isDemo
-      ? "Showing isolated Demo Sandbox data. Real Google/student enrollments are kept completely separate."
-      : "Clean production database showing only real enrolled students. Switch to Demo Sandbox anytime to test with 200 NPCs.";
-  }
-
   const stats = data.stats || {};
   totalEl.textContent = stats.total ?? 0;
   document.getElementById("stat-waiting").textContent = stats.waiting ?? 0;
@@ -1509,8 +1451,7 @@ function renderRegistrar(data) {
 
   const mobileHeroEl = document.getElementById("mobile-hero-status");
   if (mobileHeroEl) {
-    const modeTag = isDemo ? "DEMO" : "LIVE";
-    mobileHeroEl.textContent = `${modeTag}: ${stats.waiting ?? 0} Pending • ${stats.completed ?? 0} Verified`;
+    mobileHeroEl.textContent = `${stats.waiting ?? 0} Pending • ${stats.completed ?? 0} Verified`;
   }
 
   const tc = data.triage_counts || {};
@@ -1533,7 +1474,7 @@ function renderRegistrar(data) {
 
   const transactions = data.transactions || [];
   if (transactions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${isDemo ? "No demo records match filter." : "No real students enrolled yet (Live Work Mode)."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No student records match the current filter.</td></tr>`;
     return;
   }
 
@@ -1556,6 +1497,10 @@ function renderRegistrar(data) {
         ? `<strong>${escapeHtml(r.pickup_day)}</strong><br/><small class="subtext">${escapeHtml(r.pickup_date || "")} • ${escapeHtml(r.pickup_time || "")}</small>`
         : `<span class="subtext">Unscheduled</span>`;
 
+      const scholLabel = r.scholarship_type && r.scholarship_type !== "Not Scholar"
+        ? r.scholarship_type
+        : "Regular / Non-Scholar";
+
       let actionBtns = `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info</button>`;
       if (r.status === "Waiting" || r.status === "Needs Follow-Up") {
         actionBtns += `<button type="button" class="btn btn-success btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Completed">Complete</button>`;
@@ -1568,7 +1513,7 @@ function renderRegistrar(data) {
           <td><strong>${escapeHtml(r.queue_number)}</strong><br/><small class="subtext"><code>${escapeHtml(r.reference_number)}</code></small></td>
           <td><strong>${escapeHtml(r.student_name)}</strong><br/><small class="subtext">${escapeHtml(r.student_id)}${r.followup_email ? ` • ${escapeHtml(r.followup_email)}` : ""}</small></td>
           <td><strong>${escapeHtml(r.transaction_type)}</strong><div class="mt-4 btn-group">${progTag}${missTag}</div></td>
-          <td><div><strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong></div><div class="mt-4">${cashierPill}</div></td>
+          <td><div><strong>${escapeHtml(scholLabel)}</strong></div><div class="mt-4">${cashierPill}</div></td>
           <td>${statusPill(r.status, r.pickup_claimed)}</td>
           <td>${schedCell}</td>
           <td><div class="btn-group">${actionBtns}</div></td>
@@ -1659,7 +1604,8 @@ function renderDsaMetrics(metrics, data = {}) {
             )
             .join("");
   }
-} 
+}
+
 // =========================================================================
 // STUDENT ENROLLMENT FORM HELPERS & BARCODE
 // =========================================================================
@@ -1705,12 +1651,12 @@ function updateMissingRequirementsSummary() {
 
   if (missing.length === 0) {
     summaryEl.className = "req-status-summary req-status-complete mt-12";
-    summaryEl.innerHTML = `All Physical Requirements Ready (${checked.length}/${boxes.length} checked). You will receive your Monday–Saturday submission &amp; claiming date immediately.`;
+    summaryEl.innerHTML = `All Physical Requirements Ready (${checked.length}/${boxes.length} checked). Your Monday–Saturday schedule will be assigned upon submission.`;
     if (incompleteWrap) incompleteWrap.classList.add("hidden");
     if (allowCb) allowCb.checked = false;
   } else {
     summaryEl.className = "req-status-summary req-status-missing mt-12";
-    summaryEl.innerHTML = `<strong>Pending Requirements (${checked.length}/${boxes.length} ready):</strong> You will need to catch up and submit: ${escapeHtml(missing.join(", "))}.`;
+    summaryEl.innerHTML = `<strong>Pending Requirements (${checked.length}/${boxes.length} ready):</strong> ${escapeHtml(missing.join(", "))}`;
     if (incompleteWrap) incompleteWrap.classList.remove("hidden");
   }
 }
@@ -1861,7 +1807,7 @@ if (reqForm) {
       missingReqs = allReqBoxes.filter((cb) => !cb.checked).map((cb) => cb.value);
 
       if (missingReqs.length > 0 && !allowIncomplete) {
-        showToast("You have unchecked requirements. Please check all items or acknowledge the Pending Requirements box.", true);
+        showToast("You have unchecked requirement(s). Please check all items or acknowledge the Pending Requirements box.", true);
         return;
       }
 
@@ -1921,6 +1867,9 @@ if (reqForm) {
       const r = data.record;
       const verifyCode = generateSmartVerifyCode(r, programCodeForTicket);
       const parsed = parseEnrollmentNotes(r.notes);
+      const scholDisplay = r.scholarship_type && r.scholarship_type !== "Not Scholar"
+        ? r.scholarship_type
+        : "Regular / Non-Scholar";
 
       document.getElementById("ticket-preview").innerHTML = `
         <div class="ticket-card">
@@ -1933,12 +1882,12 @@ if (reqForm) {
           <div class="ticket-barcode">${buildBarcodeSvg(verifyCode)}</div>
           <div class="ticket-details">
             <div><strong>Student:</strong> ${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</div>
-            <div><strong>Gmail:</strong> ${escapeHtml(r.followup_email)}</div>
+            <div><strong>Email:</strong> ${escapeHtml(r.followup_email)}</div>
             <div><strong>Service:</strong> ${escapeHtml(r.transaction_type)}</div>
             ${parsed.course ? `<div><strong>Program / Level:</strong> ${escapeHtml(parsed.course)} (${escapeHtml(parsed.yearLevel)})</div>` : ""}
-            <div><strong>Scholarship:</strong> ${escapeHtml(r.scholarship_type)}</div>
+            <div><strong>Scholarship:</strong> ${escapeHtml(scholDisplay)}</div>
             <div><strong>Cashier Initial Payment:</strong> ${escapeHtml(formatPeso(r.amount_paid))} (${escapeHtml(r.payment_status)})</div>
-            ${r.catchup_deadline ? `<div style="color: var(--red);"><strong>Catch-Up Deadline:</strong> ${escapeHtml(r.catchup_deadline)}</div>` : ""}
+            ${r.catchup_deadline ? `<div style="color: var(--red);"><strong>Submission Deadline:</strong> ${escapeHtml(r.catchup_deadline)}</div>` : ""}
             ${parsed.missingDocs.length > 0 ? `<div style="color: var(--red);"><strong>Pending Items:</strong> ${escapeHtml(parsed.missingDocs.join(", "))}</div>` : ""}
             <div><strong>Registrar Hours:</strong> Monday – Saturday, 8:00 AM – 5:00 PM</div>
           </div>
@@ -2019,7 +1968,7 @@ if (kioskLookupInput) {
 }
 
 // =========================================================================
-// REGISTRAR / ADMIN ACTIONS (EXPRESS CODE LOOKUP, TRIAGE, MON-SAT, VERIFY)
+// REGISTRAR / ADMIN ACTIONS
 // =========================================================================
 async function updateStatus(refNum, newStatus) {
   try {
@@ -2194,7 +2143,7 @@ async function runRegistrarSearch() {
         </div>
         <div class="subtext">
           ${escapeHtml(r.program || "—")} • ${escapeHtml(r.transaction_type)} •
-          Scholarship: <strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong> •
+          Scholarship: <strong>${escapeHtml(r.scholarship_type && r.scholarship_type !== "Not Scholar" ? r.scholarship_type : "Regular / Non-Scholar")}</strong> •
           Cashier: <strong>${formatPeso(r.amount_paid)} ${r.cashier_verified ? "(Verified)" : "(Pending)"}</strong>
         </div>
         <div class="subtext">
@@ -2271,48 +2220,6 @@ if (batchScheduleBtn) {
   });
 }
 
-async function handleSeedDemo(btn) {
-  btn.disabled = true;
-  try {
-    const res = await fetch("/api/demo/seed", { method: "POST" });
-    const data = await safeJson(res);
-    showToast(res.ok ? (data.message || "Loaded 200 Demo NPCs!") : (data.error || "Failed."), !res.ok);
-    if (res.ok) {
-      await loadState();
-      await loadSortedStudents();
-      if (document.getElementById("admin-users-tbody")) loadAdminUsers();
-    }
-  } catch {
-    showToast("Network error loading sample students.", true);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-["seed-demo-students-btn", "seed-demo-reg-btn"].forEach((id) => {
-  const btn = document.getElementById(id);
-  if (btn) btn.addEventListener("click", () => handleSeedDemo(btn));
-});
-
-const resetBtn = document.getElementById("reset-demo-btn");
-if (resetBtn) {
-  resetBtn.addEventListener("click", async () => {
-    if (!confirm("Clear all records in the current mode?")) return;
-    try {
-      const res = await fetch("/api/demo/reset", { method: "POST" });
-      const data = await safeJson(res);
-      if (!res.ok) { showToast(data.error || "Reset failed.", true); return; }
-      recordsCacheByRef.clear();
-      currentTrackerRef = null;
-      showToast(data.message || "Records cleared.");
-      loadState();
-      loadSortedStudents();
-    } catch {
-      showToast("Failed to reset records.", true);
-    }
-  });
-}
-
 // =========================================================================
 // BENCHMARK / SPEED TEST RUNNER
 // =========================================================================
@@ -2344,7 +2251,7 @@ if (benchBtn) {
       tbody.innerHTML = rows
         .map(([op, comp, m500, m1000]) => `<tr><td><strong>${op}</strong></td><td><code>${comp}</code></td><td>${m500} ms</td><td>${m1000} ms</td></tr>`)
         .join("");
-      showToast("Speed test completed successfully!");
+      showToast("Benchmark completed successfully!");
     } catch {
       tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">Network error running benchmark.</td></tr>`;
       showToast("Network error running benchmark.", true);
@@ -2491,6 +2398,6 @@ setInterval(() => {
     loadSortedStudents();
   }
 }, 5000);
-                                           
+
 
 
