@@ -1,7 +1,8 @@
 """
 app.py
 Flask Application Logic & REST API for EnrollEase:
-Student Enrollment and Registrar Queue Management System.
+Online Pre-Enrollment, Cashier Initial Payment (Max P500), Mon-Sat Scheduling,
+Zero-Typing Auto-Generated English Gmail Alerts, and Express Code Verification.
 """
 
 import csv
@@ -16,7 +17,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import uuid
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -26,11 +26,13 @@ from authlib.integrations.flask_client import OAuth
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
-from werkzeug.utils import secure_filename
 
 from database import (
+    PICKUP_DAYS,
+    PICKUP_TIME_SLOTS,
     clear_all_transactions,
     create_user,
+    default_catchup_deadline,
     delete_user_by_id,
     fetch_all_transactions,
     fetch_all_users,
@@ -44,10 +46,12 @@ from database import (
     insert_notification,
     insert_transaction,
     link_google_sub,
+    next_date_for_weekday,
     seed_default_accounts,
     seed_demo_transactions,
     update_transaction_followup_email,
-    update_transaction_followup_photos,
+    update_transaction_pickup,
+    update_transaction_pickup_claimed,
     update_transaction_status,
     update_transaction_verification,
     update_user_last_login,
@@ -85,10 +89,6 @@ app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "enrollease-dev-secret-key-bsis2")
 
-UPLOAD_FOLDER = os.path.join(app.root_path, "static", "uploads")
-ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 
@@ -105,7 +105,7 @@ if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
 PRIORITY_LABELS = {
     1: "Priority 1 (PWD / Senior / Pregnant)",
     2: "Priority 2 (Graduating / Urgent)",
-    3: "Regular (First Come, First Served)",
+    3: "Regular (Standard Schedule)",
 }
 
 VALID_SERVICE_TYPES = [
@@ -117,17 +117,25 @@ VALID_SERVICE_TYPES = [
     "Other Registrar Service",
 ]
 
+VALID_SCHOLARSHIPS = {
+    "Not Scholar",
+    "Half Scholar (50%)",
+    "Full Scholar / DepEd Voucher",
+}
+
+VALID_PICKUP_DAYS = set(PICKUP_DAYS)
+VALID_PICKUP_TIMES = set(PICKUP_TIME_SLOTS)
+
 VALID_STATUSES = {
     "Waiting",
-    "Currently Being Served",
     "Needs Follow-Up",
     "Completed",
     "Cancelled",
 }
 VALID_ROLES = {"student", "registrar", "admin"}
-VALID_WINDOWS = {"Window 1", "Window 2", "Window 3"}
-AVG_MINUTES_PER_STUDENT = 3
+MAX_INITIAL_PAYMENT = 500.0
 
+# Keep admin@123 and registrar@123 unchanged as requested
 STAFF_ACCESS_CODES = {
     os.environ.get("ADMIN_ACCESS_CODE", "admin@123"): "admin@enrollease.edu",
     os.environ.get("REGISTRAR_ACCESS_CODE", "registrar@123"): "registrar@enrollease.edu",
@@ -194,7 +202,7 @@ def _send_gmail_notification(
         items_html = "".join(f"<li style='margin:4px 0;'>{html_lib.escape(item)}</li>" for item in missing_list)
         missing_html = f"""
         <div style="margin:14px 0;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;">
-          <strong style="color:#b91c1c;font-size:13px;">Missing / Follow-Up Requirements:</strong>
+          <strong style="color:#b91c1c;font-size:13px;">Remaining Requirements to Submit (Catch-Up List):</strong>
           <ul style="margin:8px 0 0 18px;padding:0;color:#7f1d1d;font-size:13px;">{items_html}</ul>
         </div>
         """
@@ -203,8 +211,8 @@ def _send_gmail_notification(
     <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px;">
       <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e6f0;">
         <div style="background-color:#0a2472;background:linear-gradient(135deg,#061647,#0a2472);padding:18px 22px;color:#ffffff;border-bottom:3px solid #f5821f;">
-          <div style="font-size:18px;font-weight:bold;color:#ffffff;">EnrollEase — CMDI Registrar</div>
-          <div style="font-size:12px;color:#fde68a;margin-top:2px;">Student Enrollment &amp; Queue Management System</div>
+          <div style="font-size:18px;font-weight:bold;color:#ffffff;">EnrollEase — CMDI Registrar &amp; Cashier</div>
+          <div style="font-size:12px;color:#fde68a;margin-top:2px;">Registrar Office Hours: Monday - Saturday, 8:00 AM - 5:00 PM</div>
         </div>
         <div style="padding:22px;">
           <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{badge_color};color:#ffffff;font-size:12px;font-weight:bold;">
@@ -214,7 +222,7 @@ def _send_gmail_notification(
           {lines_html}
           {missing_html}
           <p style="margin-top:18px;font-size:12px;color:#64748b;border-top:1px solid #e2e6f0;padding-top:12px;">
-            You can check your live queue and upload follow-up documents inside your EnrollEase account.
+            Present your Claim Code inside your EnrollEase Digital Pass when visiting the CMDI Registrar (Mon-Sat, 8:00 AM - 5:00 PM).
           </p>
         </div>
       </div>
@@ -224,7 +232,7 @@ def _send_gmail_notification(
     plain_lines = [headline, ""] + body_lines
     if missing_list:
         plain_lines.append("")
-        plain_lines.append("Missing / Follow-Up Requirements:")
+        plain_lines.append("Remaining Requirements to Submit:")
         plain_lines.extend([f"- {m}" for m in missing_list])
     plain_body = "\n".join(plain_lines)
 
@@ -325,7 +333,84 @@ def _send_gmail_notification(
         app.logger.warning("Email send failed for %s: %s", recipient, detail)
         return False, detail
 
-    return False, "Saved in-app notification (set GMAIL_WEBHOOK_URL, SMTP_EMAIL/SMTP_APP_PASSWORD, or BREVO_API_KEY)"
+    return False, "Saved in-app notification (configure Gmail webhook, SMTP, or Brevo in .env to send live emails)"
+
+
+def _compose_auto_english_email(
+    record: Dict[str, Any],
+    action: str,
+    missing_docs: List[str],
+    cashier_verified: bool,
+    amount_paid: float,
+    scholarship_type: str,
+    pickup_day: str,
+    pickup_date: str,
+    pickup_time: str,
+    catchup_deadline: str,
+    pickup_items: str,
+    extra_remarks: str = "",
+) -> Tuple[str, str, List[str], str, str]:
+    """
+    Zero-typing automatic English message composer for Registrar & Admin staff.
+    Returns (subject, headline, body_lines, badge_text, badge_color).
+    """
+    code = record["queue_number"]
+    ref = record["reference_number"]
+    name = record["student_name"]
+    service = record["transaction_type"]
+    is_full_scholar = scholarship_type == "Full Scholar / DepEd Voucher"
+
+    if cashier_verified:
+        cashier_line = (
+            "Cashier Status: Verified (Full Scholar / DepEd Voucher)."
+            if is_full_scholar
+            else f"Cashier Status: Verified (Initial Payment: PHP {amount_paid:,.2f}"
+            + (f", OR# {record.get('or_number')}" if record.get("or_number") else "")
+            + ")."
+        )
+    else:
+        cashier_line = (
+            "Cashier Notice: Initial enrollment payment (maximum PHP 500.00) is still pending verification. "
+            "Please settle or verify this at the CMDI Cashier."
+        )
+
+    if action == "complete":
+        subject = f"[EnrollEase] Enrollment Verified — Claim on {pickup_day}, {pickup_date} ({code})"
+        headline = f"Verified & Ready for Claiming on {pickup_day}, {pickup_date}"
+        lines = [
+            f"Hello {name},",
+            f"Your {service} request (Claim Code: {code} | Ref: {ref}) has been verified and marked Complete by the CMDI Registrar.",
+            f"Scholarship Category: {scholarship_type}",
+            cashier_line,
+            f"Scheduled Campus Visit: {pickup_day}, {pickup_date} ({pickup_time}) — Registrar Hours: Mon-Sat, 8:00 AM - 5:00 PM.",
+            f"Document(s) to Claim: {pickup_items}.",
+            f"Simply present your Claim Code ({code}) upon arrival at the CMDI Registrar—no long waiting line needed.",
+        ]
+        if extra_remarks:
+            lines.append(f"Additional Registrar Note: {extra_remarks}")
+        return subject, headline, lines, f"Ready: {pickup_day}", "#059669"
+
+    # Needs Follow-Up (auto-generated missing items + Cashier notice + deadline)
+    subject = f"[EnrollEase] Action Required: Remaining Requirements ({code})"
+    headline = "Missing Requirements / Cashier Follow-Up Required"
+    deadline_txt = catchup_deadline or default_catchup_deadline()
+    lines = [
+        f"Hello {name},",
+        f"The CMDI Registrar has reviewed your {service} submission (Claim Code: {code} | Ref: {ref}).",
+    ]
+    if missing_docs:
+        lines.append(
+            f"You have not yet submitted the following required physical document(s). "
+            f"Please submit them on or before {deadline_txt} (Mon-Sat, 8:00 AM - 5:00 PM) to finalize your enrollment and claim your COR:"
+        )
+    lines.append(f"Scholarship Category: {scholarship_type}")
+    lines.append(cashier_line)
+    if pickup_day and pickup_date:
+        lines.append(f"Assigned Campus Submission Date: {pickup_day}, {pickup_date} ({pickup_time}).")
+    lines.append(f"Catch-Up Deadline: {deadline_txt} (Present Claim Code {code} at the CMDI Registrar).")
+    if extra_remarks:
+        lines.append(f"Additional Registrar Note: {extra_remarks}")
+    return subject, headline, lines, "Action Required", "#d97706"
 
 
 # ==============================================================================
@@ -379,11 +464,10 @@ def rebuild_dsa_from_db() -> None:
 
 
 def initialize_system() -> None:
-    """Initialize SQLite tables, default demo/staff accounts, and sample students if empty."""
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+    """Initialize SQLite tables, default accounts, and 200 demo NPCs if empty."""
     init_db()
     seed_default_accounts()
-    seed_demo_transactions(force=False)
+    seed_demo_transactions(force=False, count=200)
     with state_lock:
         rebuild_dsa_from_db()
 
@@ -434,30 +518,17 @@ def admin_required(view_func):
     return wrapped
 
 
-def _compute_queue_position(record: Dict[str, Any]) -> Dict[str, int]:
-    if record["status"] != "Waiting":
-        return {"ahead_count": 0, "est_wait_mins": 0}
-
-    prio_waiting = [r for r in priority_heap.to_ordered_list() if r["status"] == "Waiting"]
-    fifo_waiting = [r for r in fifo_queue.to_list() if r["status"] == "Waiting"]
-
-    ahead = 0
-    if record["priority_level"] in (1, 2):
-        for item in prio_waiting:
-            if item["reference_number"] == record["reference_number"]:
-                break
-            ahead += 1
-    else:
-        ahead = len(prio_waiting)
-        for item in fifo_waiting:
-            if item["reference_number"] == record["reference_number"]:
-                break
-            ahead += 1
-
-    return {
-        "ahead_count": ahead,
-        "est_wait_mins": (ahead + 1) * AVG_MINUTES_PER_STUDENT,
+def _pick_least_loaded_schedule(all_recs: List[Dict[str, Any]]) -> Tuple[str, str, str]:
+    day_loads = {
+        d: sum(1 for r in all_recs if r.get("pickup_day") == d and not r.get("pickup_claimed") and r["status"] != "Cancelled")
+        for d in PICKUP_DAYS
     }
+    chosen_day = min(PICKUP_DAYS, key=lambda d: day_loads[d])
+    chosen_date = next_date_for_weekday(chosen_day, min_days_ahead=1)
+    am_count = sum(1 for r in all_recs if r.get("pickup_day") == chosen_day and r.get("pickup_time") == PICKUP_TIME_SLOTS[0])
+    pm_count = sum(1 for r in all_recs if r.get("pickup_day") == chosen_day and r.get("pickup_time") == PICKUP_TIME_SLOTS[1])
+    chosen_time = PICKUP_TIME_SLOTS[0] if am_count <= pm_count else PICKUP_TIME_SLOTS[1]
+    return chosen_day, chosen_date, chosen_time
 
 
 def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
@@ -483,22 +554,6 @@ def _mask_student_name(full_name: str) -> str:
         clean = p.strip(",")
         masked.append(clean if len(clean) <= 1 else clean[0] + "*" * min(3, len(clean) - 1))
     return " ".join(masked)
-
-
-def _public_board_item(rec: Dict[str, Any], viewer_user_id: int) -> Dict[str, Any]:
-    is_owner = rec.get("user_id") == viewer_user_id
-    display_name = f"You ({rec['student_name']})" if is_owner else _mask_student_name(rec["student_name"])
-    return {
-        "queue_number": rec["queue_number"],
-        "student_name": display_name,
-        "transaction_type": rec["transaction_type"],
-        "education_level": rec.get("education_level", ""),
-        "program": rec.get("program", ""),
-        "priority_level": rec["priority_level"],
-        "status": rec["status"],
-        "window_name": rec.get("window_name", ""),
-        "is_mine": is_owner,
-    }
 
 
 # ==============================================================================
@@ -540,27 +595,21 @@ def auth_login():
 
 @app.route("/auth/demo-login", methods=["POST"])
 def auth_demo_login():
-    """1-Tap Demo Account Sign-In for quick testing on Mobile / iPad / Desktop."""
+    """Demo login for testing: Student is open for testing; Admin/Registrar requires PIN via /auth/staff-login."""
     data = request.get_json(silent=True) or {}
     role = str(data.get("role", "student")).strip().lower()
-    demo_emails = {
-        "student": "student@enrollease.edu",
-        "registrar": "registrar@enrollease.edu",
-        "admin": "admin@enrollease.edu",
-    }
-    target_email = demo_emails.get(role)
-    if not target_email:
-        return jsonify({"error": "Invalid demo role."}), 400
+    if role != "student":
+        return jsonify({"error": "Admin and Registrar access requires the Staff PIN Code."}), 403
 
-    user = get_user_by_email(target_email)
+    user = get_user_by_email("student@enrollease.edu")
     if user is None:
         seed_default_accounts()
-        user = get_user_by_email(target_email)
+        user = get_user_by_email("student@enrollease.edu")
     if user is None:
-        return jsonify({"error": "Demo account unavailable."}), 404
+        return jsonify({"error": "Demo student account unavailable."}), 404
 
     _set_user_session(user)
-    return jsonify({"message": f"Signed in as Demo {role.title()}!", "redirect": url_for("home")})
+    return jsonify({"message": "Signed in as Demo Student!", "redirect": url_for("home")})
 
 
 @app.route("/auth/staff-login", methods=["POST"])
@@ -573,7 +622,7 @@ def auth_staff_login():
     if access_code:
         mapped_email = STAFF_ACCESS_CODES.get(access_code)
         if not mapped_email:
-            return jsonify({"error": "Invalid Admin / Staff access code."}), 401
+            return jsonify({"error": "Invalid Admin / Registrar PIN Code."}), 401
         user = get_user_by_email(mapped_email)
         if user is None or user.get("role") not in ("registrar", "admin"):
             return jsonify({"error": "Staff account not found."}), 404
@@ -581,14 +630,14 @@ def auth_staff_login():
         return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
 
     if not email or not password:
-        return jsonify({"error": "Enter an access code OR staff email and password."}), 400
+        return jsonify({"error": "Enter your PIN Code OR Staff email and password."}), 400
 
     user = get_user_by_email(email)
     if user is None or not user.get("password_hash") or not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Invalid staff email or password."}), 401
 
     if user.get("role") not in ("registrar", "admin"):
-        return jsonify({"error": "Only Registrar Staff or Admin accounts can sign in here."}), 403
+        return jsonify({"error": "Only Registrar Staff or Administrator accounts can sign in here."}), 403
 
     _set_user_session(user)
     return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
@@ -686,7 +735,7 @@ def logout():
 
 
 # ==============================================================================
-# QUEUE, SORTED DIRECTORY & TRANSACTION ROUTES
+# PRE-ENROLLMENT, CLAIM PASS & SORTED DIRECTORY ROUTES
 # ==============================================================================
 def _create_new_request(
     student_id: str,
@@ -700,6 +749,10 @@ def _create_new_request(
     missing_docs: Optional[List[str]] = None,
     education_level: str = "",
     program: str = "",
+    scholarship_type: str = "Not Scholar",
+    payment_status: str = "Unpaid (Pay at School Cashier)",
+    amount_paid: float = 0.0,
+    or_number: str = "",
 ) -> Dict[str, Any]:
     seq = get_next_arrival_seq()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -713,6 +766,34 @@ def _create_new_request(
 
     inferred_lvl, inferred_prog = infer_level_and_program(program, notes, transaction_type)
     clean_sid = student_id.strip().upper() or "N/A"
+    m_docs = [str(x) for x in (missing_docs or []) if str(x).strip()]
+    v_docs = [str(x) for x in (verified_docs or []) if str(x).strip()]
+
+    all_recs = hash_by_ref.values()
+    pickup_day, pickup_date, pickup_time = _pick_least_loaded_schedule(all_recs)
+    pickup_items = (
+        "Certificate of Registration (COR) & Validated School ID"
+        if transaction_type == "Enrollment Assistance"
+        else transaction_type
+    )
+
+    is_full_scholar = scholarship_type == "Full Scholar / DepEd Voucher"
+    needs_cashier = (not is_full_scholar) and (amount_paid <= 0)
+    needs_followup = len(m_docs) > 0
+    initial_status = "Needs Follow-Up" if needs_followup else "Waiting"
+    catchup_deadline = default_catchup_deadline() if (needs_followup or needs_cashier) else ""
+
+    if needs_followup:
+        auto_remark = (
+            f"Incomplete requirements on submission: {', '.join(m_docs)}. "
+            f"Please submit all remaining items on or before {catchup_deadline} (Mon-Sat, 8:00 AM - 5:00 PM)."
+        )
+    else:
+        auto_remark = (
+            f"Scheduled for physical requirement check and document claiming on "
+            f"{pickup_day}, {pickup_date} ({pickup_time})."
+        )
+
     record = {
         "arrival_seq": seq,
         "queue_number": queue_number,
@@ -723,16 +804,27 @@ def _create_new_request(
         "priority_level": priority_level,
         "priority_label": PRIORITY_LABELS[priority_level],
         "notes": notes.strip(),
-        "status": "Waiting",
+        "status": initial_status,
         "window_name": "",
         "user_id": user_id,
         "followup_email": followup_email.strip().lower(),
-        "verified_docs": list(verified_docs or []),
-        "missing_docs": list(missing_docs or []),
-        "admin_remarks": "",
+        "verified_docs": v_docs,
+        "missing_docs": m_docs,
+        "admin_remarks": auto_remark,
         "followup_photos": [],
         "education_level": education_level or inferred_lvl,
         "program": program or inferred_prog,
+        "scholarship_type": scholarship_type,
+        "payment_status": payment_status,
+        "amount_paid": float(amount_paid),
+        "or_number": or_number.strip(),
+        "cashier_verified": is_full_scholar,
+        "pickup_day": pickup_day,
+        "pickup_date": pickup_date,
+        "pickup_time": pickup_time,
+        "catchup_deadline": catchup_deadline,
+        "pickup_items": pickup_items,
+        "pickup_claimed": False,
         "created_at": now_str,
         "updated_at": now_str,
     }
@@ -819,7 +911,7 @@ def api_sorted_students():
         display_name = rec["student_name"] if (is_staff or is_mine) else _mask_student_name(rec["student_name"])
 
         if search_q:
-            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl} {yr_lvl} {rec['status']}".lower()
+            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl} {yr_lvl} {rec['status']} {rec.get('pickup_day', '')}".lower()
             if search_q not in hay:
                 continue
 
@@ -837,12 +929,14 @@ def api_sorted_students():
                 "transaction_type": rec["transaction_type"],
                 "priority_level": rec["priority_level"],
                 "status": rec["status"],
-                "window_name": rec.get("window_name", ""),
+                "pickup_day": rec.get("pickup_day", "") if (is_staff or is_mine) else "",
+                "pickup_date": rec.get("pickup_date", "") if (is_staff or is_mine) else "",
+                "pickup_time": rec.get("pickup_time", "") if (is_staff or is_mine) else "",
+                "pickup_claimed": bool(rec.get("pickup_claimed")),
                 "is_mine": is_mine,
             }
         )
 
-    # 1) Sort students inside each group (A-Z, Z-A, or Queue #)
     if sort_order == "queue":
         sorted_inner = merge_sort(enriched, key_func=lambda r: r["queue_number"])
     elif sort_order == "desc":
@@ -850,7 +944,6 @@ def api_sorted_students():
     else:
         sorted_inner = merge_sort(enriched, key_func=lambda r: r["student_name"].lower())
 
-    # 2) Stable Merge Sort by Education Level -> Program -> Complete/Not Complete -> Year Level (1st to 4th)
     sorted_list = merge_sort(
         sorted_inner,
         key_func=lambda r: (
@@ -886,6 +979,9 @@ def api_get_state():
     order = request.args.get("order", "desc")
     filter_status = request.args.get("status", "ALL")
     filter_type = request.args.get("transaction_type", "ALL")
+    filter_triage = request.args.get("triage", "ALL")
+    filter_pickup_day = request.args.get("pickup_day", "ALL")
+    search_q = request.args.get("q", "").strip().lower()
 
     valid_sort_keys = {
         "arrival_seq": lambda r: r["arrival_seq"],
@@ -895,6 +991,10 @@ def api_get_state():
         "status": lambda r: r["status"],
         "priority_level": lambda r: (r["priority_level"], r["arrival_seq"]),
         "program": lambda r: (r.get("education_level", ""), r.get("program", ""), r["student_name"].lower()),
+        "pickup_day": lambda r: (
+            PICKUP_DAYS.index(r["pickup_day"]) if r.get("pickup_day") in VALID_PICKUP_DAYS else 99,
+            r["arrival_seq"],
+        ),
     }
     key_func = valid_sort_keys.get(sort_by, valid_sort_keys["arrival_seq"])
     reverse = order.lower() == "desc"
@@ -902,59 +1002,94 @@ def api_get_state():
     is_staff = current_user.get("role") in ("registrar", "admin")
 
     try:
-        tx_limit = max(1, min(int(request.args.get("limit", 150)), 1000))
+        tx_limit = max(1, min(int(request.args.get("limit", 500)), 2000))
     except (TypeError, ValueError):
-        tx_limit = 150
+        tx_limit = 500
 
     with state_lock:
         all_records = hash_by_ref.values()
+        priority_waiting = [rec for rec in priority_heap.to_ordered_list() if rec["status"] == "Waiting"]
+        fifo_waiting = [rec for rec in fifo_queue.to_list() if rec["status"] == "Waiting"]
 
-        priority_waiting = [
-            rec for rec in priority_heap.to_ordered_list() if rec["status"] == "Waiting"
-        ]
-        fifo_waiting = [
-            rec for rec in fifo_queue.to_list() if rec["status"] == "Waiting"
-        ]
+        counts = {
+            "total": len(all_records),
+            "waiting": 0,
+            "followup": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "claimed": 0,
+        }
+        triage_counts = {
+            "all": len(all_records),
+            "waiting": 0,
+            "needs_followup": 0,
+            "unpaid_cashier": 0,
+            "ready_pickup": 0,
+            "claimed": 0,
+        }
+        pickup_day_counts = {d: {"total": 0, "pending": 0, "claimed": 0} for d in PICKUP_DAYS}
+        by_type: Dict[str, int] = {stype: 0 for stype in VALID_SERVICE_TYPES}
 
-        currently_serving = [
-            rec for rec in all_records if rec["status"] == "Currently Being Served"
-        ]
-        currently_serving = merge_sort(
-            currently_serving, key_func=lambda r: r["updated_at"], reverse=True
-        )
+        for rec in all_records:
+            st = rec["status"]
+            if st == "Waiting":
+                counts["waiting"] += 1
+                triage_counts["waiting"] += 1
+            elif st == "Needs Follow-Up":
+                counts["followup"] += 1
+                triage_counts["needs_followup"] += 1
+            elif st == "Completed":
+                counts["completed"] += 1
+                if rec.get("pickup_claimed"):
+                    counts["claimed"] += 1
+                    triage_counts["claimed"] += 1
+                else:
+                    triage_counts["ready_pickup"] += 1
+            elif st == "Cancelled":
+                counts["cancelled"] += 1
+
+            if st != "Cancelled" and not rec.get("cashier_verified"):
+                triage_counts["unpaid_cashier"] += 1
+
+            p_day = rec.get("pickup_day", "")
+            if p_day in pickup_day_counts and st != "Cancelled":
+                pickup_day_counts[p_day]["total"] += 1
+                if rec.get("pickup_claimed"):
+                    pickup_day_counts[p_day]["claimed"] += 1
+                else:
+                    pickup_day_counts[p_day]["pending"] += 1
+
+            t = rec["transaction_type"]
+            by_type[t] = by_type.get(t, 0) + 1
 
         filtered = all_records
         if filter_status != "ALL":
             filtered = [r for r in filtered if r["status"] == filter_status]
         if filter_type != "ALL":
             filtered = [r for r in filtered if r["transaction_type"] == filter_type]
+        if filter_pickup_day != "ALL":
+            filtered = [r for r in filtered if r.get("pickup_day") == filter_pickup_day]
+        if filter_triage != "ALL":
+            if filter_triage == "waiting":
+                filtered = [r for r in filtered if r["status"] == "Waiting"]
+            elif filter_triage == "needs_followup":
+                filtered = [r for r in filtered if r["status"] == "Needs Follow-Up"]
+            elif filter_triage == "unpaid_cashier":
+                filtered = [r for r in filtered if r["status"] != "Cancelled" and not r.get("cashier_verified")]
+            elif filter_triage == "ready_pickup":
+                filtered = [r for r in filtered if r["status"] == "Completed" and not r.get("pickup_claimed")]
+            elif filter_triage == "claimed":
+                filtered = [r for r in filtered if r.get("pickup_claimed")]
+
+        if search_q:
+            filtered = [
+                r
+                for r in filtered
+                if search_q
+                in f"{r['queue_number']} {r['reference_number']} {r['student_id']} {r['student_name']} {r.get('program', '')} {r.get('pickup_day', '')} {r.get('or_number', '')} {r['transaction_type']}".lower()
+            ]
 
         sorted_records = merge_sort(filtered, key_func=key_func, reverse=reverse)
-
-        counts = {
-            "total": len(all_records),
-            "waiting": 0,
-            "serving": 0,
-            "followup": 0,
-            "completed": 0,
-            "cancelled": 0,
-        }
-        by_type: Dict[str, int] = {stype: 0 for stype in VALID_SERVICE_TYPES}
-        for rec in all_records:
-            st = rec["status"]
-            if st == "Waiting":
-                counts["waiting"] += 1
-            elif st == "Currently Being Served":
-                counts["serving"] += 1
-            elif st == "Needs Follow-Up":
-                counts["followup"] += 1
-            elif st == "Completed":
-                counts["completed"] += 1
-            elif st == "Cancelled":
-                counts["cancelled"] += 1
-
-            t = rec["transaction_type"]
-            by_type[t] = by_type.get(t, 0) + 1
 
         dsa_metrics = {
             "fifo_size": len(fifo_waiting),
@@ -965,23 +1100,6 @@ def api_get_state():
             "bucket_snapshot": hash_by_ref.bucket_snapshot(limit=10),
         }
 
-        dsa_visual = {
-            "fifo_chain": [
-                {"queue_number": r["queue_number"], "student_name": r["student_name"]}
-                for r in fifo_waiting[:10]
-            ],
-            "heap_nodes": [
-                {
-                    "queue_number": r["queue_number"],
-                    "priority_level": r["priority_level"],
-                    "arrival_seq": r["arrival_seq"],
-                    "student_name": r["student_name"],
-                }
-                for r in priority_waiting[:10]
-            ],
-            "hash_buckets": hash_by_ref.bucket_snapshot(limit=10),
-        }
-
         my_enrollment = None
         has_locked_enrollment = False
         my_notifications: List[Dict[str, Any]] = []
@@ -990,7 +1108,6 @@ def api_get_state():
             if found_enr is not None:
                 has_locked_enrollment = True
                 my_enrollment = dict(found_enr)
-                my_enrollment.update(_compute_queue_position(found_enr))
                 my_notifications = fetch_notifications_for_user(
                     user_id=current_user["id"],
                     reference_number=found_enr["reference_number"],
@@ -1000,66 +1117,33 @@ def api_get_state():
 
     if is_staff:
         transactions_payload = sorted_records[:tx_limit]
-        serving_payload = currently_serving
         prio_payload = priority_waiting
         fifo_payload = fifo_waiting
         dsa_metrics_payload = dsa_metrics
-        dsa_visual_payload = dsa_visual
     else:
         own_records = [r for r in sorted_records if r.get("user_id") == current_user["id"]]
         transactions_payload = own_records[:50]
-        serving_payload = [_public_board_item(r, current_user["id"]) for r in currently_serving[:20]]
-        prio_payload = [_public_board_item(r, current_user["id"]) for r in priority_waiting[:15]]
-        fifo_payload = [_public_board_item(r, current_user["id"]) for r in fifo_waiting[:15]]
+        prio_payload = []
+        fifo_payload = []
         dsa_metrics_payload = {}
-        dsa_visual_payload = {}
 
     return jsonify(
         {
-            "currently_serving": serving_payload,
             "priority_waiting": prio_payload,
             "fifo_waiting": fifo_payload,
-            "waiting_counts": {
-                "priority": len(priority_waiting),
-                "fifo": len(fifo_waiting),
-            },
             "transactions": transactions_payload,
             "total_matching_transactions": len(sorted_records) if is_staff else len(transactions_payload),
             "stats": counts,
+            "triage_counts": triage_counts,
+            "pickup_day_counts": pickup_day_counts,
             "by_type": by_type,
             "service_breakdown": by_type,
             "dsa_metrics": dsa_metrics_payload,
-            "dsa_visual": dsa_visual_payload,
             "my_enrollment": my_enrollment,
             "has_locked_enrollment": has_locked_enrollment,
             "my_notifications": my_notifications,
         }
     )
-
-
-@app.route("/api/upload-doc", methods=["POST"])
-@login_required
-def api_upload_doc():
-    file = request.files.get("file")
-    if file is None or not file.filename:
-        return jsonify({"error": "No image file provided."}), 400
-
-    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
-    if ext not in ALLOWED_IMAGE_EXTENSIONS:
-        return jsonify({"error": "Only JPG, PNG, WEBP, or GIF images are allowed."}), 400
-
-    file.seek(0, os.SEEK_END)
-    size = file.tell()
-    file.seek(0)
-    if size > MAX_UPLOAD_BYTES:
-        return jsonify({"error": "Photo must be 5MB or smaller."}), 400
-
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-    safe_base = secure_filename(file.filename.rsplit(".", 1)[0]) or "doc"
-    unique_name = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_base}.{ext}"
-    file.save(os.path.join(UPLOAD_FOLDER, unique_name))
-
-    return jsonify({"url": url_for("static", filename=f"uploads/{unique_name}")}), 201
 
 
 @app.route("/api/requests", methods=["POST"])
@@ -1074,6 +1158,29 @@ def api_create_request():
     program = str(data.get("program", "")).strip()
     education_level = str(data.get("education_level", "")).strip()
     followup_email = str(data.get("followup_email", "")).strip().lower() or current_user.get("email", "").lower()
+
+    scholarship_type = str(data.get("scholarship_type", "Not Scholar")).strip()
+    if scholarship_type not in VALID_SCHOLARSHIPS:
+        scholarship_type = "Not Scholar"
+
+    payment_status = str(data.get("payment_status", "Unpaid (Pay at School Cashier)")).strip()
+    or_number = str(data.get("or_number", "")).strip().upper()
+
+    try:
+        amount_paid = float(data.get("amount_paid", 0) or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid initial payment amount."}), 400
+
+    if amount_paid < 0 or amount_paid > MAX_INITIAL_PAYMENT:
+        return jsonify({"error": "Initial enrollment payment must be between PHP 0.00 and PHP 500.00 maximum."}), 400
+
+    if scholarship_type == "Full Scholar / DepEd Voucher":
+        payment_status = "Fully Covered (Scholar/Voucher)"
+        amount_paid = 0.0
+    elif amount_paid > 0:
+        payment_status = "Initial Downpayment Paid"
+    else:
+        payment_status = "Unpaid (Pay at School Cashier)"
 
     checked_docs = data.get("checked_docs") if isinstance(data.get("checked_docs"), list) else []
     missing_docs = data.get("missing_docs") if isinstance(data.get("missing_docs"), list) else []
@@ -1092,7 +1199,7 @@ def api_create_request():
     if priority_level not in PRIORITY_LABELS:
         return jsonify({"error": "Priority level must be 1, 2, or 3."}), 400
     if not followup_email or "@" not in followup_email or "." not in followup_email:
-        return jsonify({"error": "Please provide a valid Gmail address for follow-up updates."}), 400
+        return jsonify({"error": "Please provide a valid Gmail address for enrollment updates."}), 400
 
     with state_lock:
         if transaction_type == "Enrollment Assistance" and current_user.get("role") == "student":
@@ -1102,7 +1209,7 @@ def api_create_request():
                     {
                         "error": (
                             f"Your account already has an Enrollment record ({existing_enr['queue_number']}). "
-                            "You cannot enroll again on this account—please wait for Registrar updates."
+                            "Please check your Digital Claim Pass for your assigned date and updates."
                         )
                     }
                 ), 409
@@ -1115,63 +1222,65 @@ def api_create_request():
             notes=notes,
             user_id=current_user["id"],
             followup_email=followup_email,
-            verified_docs=[],
+            verified_docs=[str(x) for x in checked_docs],
             missing_docs=[str(x) for x in missing_docs],
             education_level=education_level,
             program=program,
+            scholarship_type=scholarship_type,
+            payment_status=payment_status,
+            amount_paid=amount_paid,
+            or_number=or_number,
         )
-        position_info = _compute_queue_position(record)
-
-    queue_used = (
-        "Priority Lane"
-        if priority_level in (1, 2)
-        else "Regular Lane"
-    )
 
     body_lines = [
-        f"Hi {record['student_name']}, your {record['transaction_type']} request has been submitted!",
-        f"Queue Number: {record['queue_number']}",
-        f"Reference Code: {record['reference_number']}",
-        f"Lane: {record['priority_label']}",
+        f"Hello {record['student_name']}, your {record['transaction_type']} submission has been recorded.",
+        f"Claim Code: {record['queue_number']} | Reference Code: {record['reference_number']}",
+        f"Assigned Campus Date: {record['pickup_day']}, {record['pickup_date']} ({record['pickup_time']})",
+        "Registrar Office Hours: Monday - Saturday, 8:00 AM - 5:00 PM",
+        f"Scholarship Category: {record['scholarship_type']} | Cashier Payment: {record['payment_status']} (PHP {record['amount_paid']:,.2f})",
     ]
     if checked_docs:
-        body_lines.append(f"Documents Declared Ready ({len(checked_docs)}): {', '.join(checked_docs)}")
-    if missing_docs:
-        body_lines.append("Note: You marked some documents as 'To Follow'. Please bring or upload them for Registrar verification.")
+        body_lines.append(f"Physical Requirements to Bring ({len(checked_docs)}): {', '.join(checked_docs)}")
+    if record["missing_docs"]:
+        body_lines.append(
+            f"IMPORTANT: You have remaining missing requirement(s). Please complete and submit them on or before {record['catchup_deadline']} to finalize your enrollment."
+        )
     else:
-        body_lines.append("Status: Waiting for Registrar counter verification.")
+        body_lines.append("Please bring all physical photocopies/originals on your scheduled date and present your Claim Code at the CMDI Registrar.")
 
     email_sent, email_detail = _send_gmail_notification(
         to_email=followup_email,
-        subject=f"[EnrollEase] Queue Ticket {record['queue_number']} — {record['transaction_type']}",
-        headline="Your Enrollment / Queue Request is Confirmed!",
+        subject=f"[EnrollEase] Claim Pass {record['queue_number']} — {record['pickup_day']}, {record['pickup_date']}",
+        headline="Your Pre-Enrollment & Campus Schedule Pass is Ready!",
         body_lines=body_lines,
-        missing_docs=[str(x) for x in missing_docs],
-        badge_text=f"Ticket {record['queue_number']}",
+        missing_docs=record["missing_docs"],
+        badge_text=f"Claim Code {record['queue_number']}",
         badge_color="#0a2472",
     )
 
     notif_msg = (
-        f"Ticket {record['queue_number']} ({record['reference_number']}) submitted. "
-        + (f"Marked To Follow: {', '.join(missing_docs)}." if missing_docs else "Waiting for Registrar review.")
+        f"Claim Code {record['queue_number']} assigned for {record['pickup_day']}, {record['pickup_date']} ({record['pickup_time']}). "
+        + (
+            f"Catch-up required by {record['catchup_deadline']} for: {', '.join(record['missing_docs'])}."
+            if record["missing_docs"]
+            else "All requirements declared ready for campus submission."
+        )
     )
     insert_notification(
         user_id=current_user["id"],
         reference_number=record["reference_number"],
         recipient_email=followup_email,
-        title="Request Submitted Successfully",
+        title=f"Pre-Enrollment Scheduled ({record['pickup_day']}, {record['pickup_date']})",
         message=notif_msg,
-        missing_docs=[str(x) for x in missing_docs],
+        missing_docs=record["missing_docs"],
         email_sent=email_sent,
     )
 
     return (
         jsonify(
             {
-                "message": "Queue number generated successfully.",
+                "message": "Pre-enrollment scheduled successfully.",
                 "record": record,
-                "routed_to": queue_used,
-                "position": position_info,
                 "email_sent": email_sent,
                 "email_detail": email_detail,
             }
@@ -1205,59 +1314,6 @@ def api_update_followup_email(reference_number: str):
     return jsonify({"message": f"Follow-up Gmail updated to {new_email}.", "record": record})
 
 
-@app.route("/api/requests/<reference_number>/followup-upload", methods=["POST"])
-@login_required
-def api_followup_upload(reference_number: str):
-    current_user = session["user"]
-    doc_label = str(request.form.get("doc_label", "")).strip() or "Follow-Up Document"
-    file = request.files.get("file")
-
-    if file is None or not file.filename:
-        return jsonify({"error": "Please select an image file to upload."}), 400
-
-    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
-    if ext not in ALLOWED_IMAGE_EXTENSIONS:
-        return jsonify({"error": "Only JPG, PNG, WEBP, or GIF images are allowed."}), 400
-
-    file.seek(0, os.SEEK_END)
-    size = file.tell()
-    file.seek(0)
-    if size > MAX_UPLOAD_BYTES:
-        return jsonify({"error": "Photo must be 5MB or smaller."}), 400
-
-    with state_lock:
-        record = hash_by_ref.get(reference_number.upper())
-        if record is None:
-            return jsonify({"error": "Reference number not found."}), 404
-        if current_user.get("role") not in ("registrar", "admin") and record.get("user_id") != current_user["id"]:
-            return jsonify({"error": "Unauthorized to upload to this record."}), 403
-
-        os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-        safe_base = secure_filename(file.filename.rsplit(".", 1)[0]) or "followup"
-        unique_name = f"followup_{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_base}.{ext}"
-        file.save(os.path.join(UPLOAD_FOLDER, unique_name))
-        photo_url = url_for("static", filename=f"uploads/{unique_name}")
-
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        photos = list(record.get("followup_photos") or [])
-        photos.append({"label": doc_label, "url": photo_url, "uploaded_at": now_str})
-        record["followup_photos"] = photos
-        record["updated_at"] = now_str
-        update_transaction_followup_photos(record["reference_number"], photos, now_str)
-
-    insert_notification(
-        user_id=record.get("user_id"),
-        reference_number=record["reference_number"],
-        recipient_email=_resolve_recipient_email(record),
-        title="Follow-Up Photo Uploaded",
-        message=f"You uploaded '{doc_label}'. Waiting for Registrar review.",
-        missing_docs=record.get("missing_docs", []),
-        email_sent=False,
-    )
-
-    return jsonify({"message": f"Uploaded '{doc_label}' for Registrar review!", "record": record}), 201
-
-
 @app.route("/api/requests/<reference_number>/verify", methods=["POST"])
 @staff_required
 def api_verify_request(reference_number: str):
@@ -1265,10 +1321,26 @@ def api_verify_request(reference_number: str):
     action = str(data.get("action", "follow_up")).strip().lower()
     verified_docs = [str(x) for x in (data.get("verified_docs") or []) if str(x).strip()]
     missing_docs = [str(x) for x in (data.get("missing_docs") or []) if str(x).strip()]
-    admin_remarks = str(data.get("admin_remarks", "")).strip()
+    extra_remarks = str(data.get("admin_remarks", "")).strip()
 
+    cashier_verified = bool(data.get("cashier_verified", False))
+    or_number = str(data.get("or_number", "")).strip().upper()
+    pickup_day = str(data.get("pickup_day", "")).strip()
+    pickup_time = str(data.get("pickup_time", "")).strip()
+    catchup_deadline = str(data.get("catchup_deadline", "")).strip()
+    pickup_items = str(data.get("pickup_items", "")).strip()
+
+    try:
+        amount_paid = float(data.get("amount_paid", 0) or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid Cashier payment amount."}), 400
+
+    if amount_paid < 0 or amount_paid > MAX_INITIAL_PAYMENT:
+        return jsonify({"error": "Cashier initial payment cannot exceed PHP 500.00."}), 400
     if action not in ("follow_up", "complete", "waiting"):
         return jsonify({"error": "Invalid verification action."}), 400
+    if pickup_day and pickup_day not in VALID_PICKUP_DAYS:
+        return jsonify({"error": "Campus date must be Monday to Saturday."}), 400
 
     with state_lock:
         record = hash_by_ref.get(reference_number.upper())
@@ -1277,19 +1349,75 @@ def api_verify_request(reference_number: str):
 
         old_status = record["status"]
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        all_recs = hash_by_ref.values()
+        scholarship_type = record.get("scholarship_type", "Not Scholar")
+        is_full_scholar = scholarship_type == "Full Scholar / DepEd Voucher"
+
+        if not pickup_day:
+            pickup_day = record.get("pickup_day") or _pick_least_loaded_schedule(all_recs)[0]
+        pickup_date = next_date_for_weekday(pickup_day, min_days_ahead=1)
+        if not pickup_time or pickup_time not in VALID_PICKUP_TIMES:
+            pickup_time = record.get("pickup_time") or PICKUP_TIME_SLOTS[0]
+        if not pickup_items:
+            pickup_items = record.get("pickup_items") or (
+                "Certificate of Registration (COR) & Validated School ID"
+                if record["transaction_type"] == "Enrollment Assistance"
+                else record["transaction_type"]
+            )
+
+        if is_full_scholar:
+            payment_status = "Fully Covered (Scholar/Voucher)"
+            amount_paid = 0.0
+        elif cashier_verified or amount_paid > 0:
+            payment_status = "Initial Downpayment Paid"
+        else:
+            payment_status = "Unpaid (Pay at School Cashier)"
 
         if action == "complete":
             new_status = "Completed"
             missing_docs = []
+            cashier_verified = True if (is_full_scholar or cashier_verified or amount_paid > 0) else False
+            catchup_deadline = ""
         elif action == "waiting":
             new_status = "Waiting"
+            catchup_deadline = catchup_deadline or (default_catchup_deadline() if (missing_docs or not cashier_verified) else "")
         else:
             new_status = "Needs Follow-Up"
+            catchup_deadline = catchup_deadline or default_catchup_deadline()
+
+        # Compose 100% English automatic summary & Gmail message (no typing needed!)
+        subject, headline, body_lines, badge_text, badge_color = _compose_auto_english_email(
+            record={**record, "or_number": or_number},
+            action=action if action != "waiting" else "follow_up",
+            missing_docs=missing_docs,
+            cashier_verified=cashier_verified,
+            amount_paid=amount_paid,
+            scholarship_type=scholarship_type,
+            pickup_day=pickup_day,
+            pickup_date=pickup_date,
+            pickup_time=pickup_time,
+            catchup_deadline=catchup_deadline,
+            pickup_items=pickup_items,
+            extra_remarks=extra_remarks,
+        )
+
+        auto_remark_summary = " ".join(body_lines[1:4])
+        if extra_remarks:
+            auto_remark_summary += f" Note: {extra_remarks}"
 
         record["status"] = new_status
         record["verified_docs"] = verified_docs
         record["missing_docs"] = missing_docs
-        record["admin_remarks"] = admin_remarks
+        record["admin_remarks"] = auto_remark_summary
+        record["cashier_verified"] = cashier_verified
+        record["payment_status"] = payment_status
+        record["amount_paid"] = amount_paid
+        record["or_number"] = or_number
+        record["pickup_day"] = pickup_day
+        record["pickup_date"] = pickup_date
+        record["pickup_time"] = pickup_time
+        record["catchup_deadline"] = catchup_deadline
+        record["pickup_items"] = pickup_items
         record["updated_at"] = now_str
 
         update_transaction_verification(
@@ -1297,7 +1425,16 @@ def api_verify_request(reference_number: str):
             new_status=new_status,
             verified_docs=verified_docs,
             missing_docs=missing_docs,
-            admin_remarks=admin_remarks,
+            admin_remarks=auto_remark_summary,
+            cashier_verified=cashier_verified,
+            payment_status=payment_status,
+            amount_paid=amount_paid,
+            or_number=or_number,
+            pickup_day=pickup_day,
+            pickup_date=pickup_date,
+            pickup_time=pickup_time,
+            catchup_deadline=catchup_deadline,
+            pickup_items=pickup_items,
             updated_at=now_str,
         )
 
@@ -1305,103 +1442,46 @@ def api_verify_request(reference_number: str):
             _enqueue_if_waiting(record)
 
     recipient = _resolve_recipient_email(record)
-    email_sent = False
-    email_detail = "Status updated."
+    email_sent, email_detail = _send_gmail_notification(
+        to_email=recipient,
+        subject=subject,
+        headline=headline,
+        body_lines=body_lines,
+        missing_docs=missing_docs,
+        badge_text=badge_text,
+        badge_color=badge_color,
+    )
 
-    if action == "complete":
-        lines = [
-            f"Congratulations, {record['student_name']}!",
-            f"Your {record['transaction_type']} ({record['queue_number']} / {record['reference_number']}) has been CONFIRMED COMPLETE by the CMDI Registrar.",
-            "All required documents have been verified.",
-        ]
-        if admin_remarks:
-            lines.append(f"Registrar Note: {admin_remarks}")
-        email_sent, email_detail = _send_gmail_notification(
-            to_email=recipient,
-            subject=f"[EnrollEase] Requirements Complete — {record['queue_number']}",
-            headline="Enrollment Requirements Confirmed Complete!",
-            body_lines=lines,
-            missing_docs=[],
-            badge_text="Completed ✓",
-            badge_color="#059669",
-        )
-        insert_notification(
-            user_id=record.get("user_id"),
-            reference_number=record["reference_number"],
-            recipient_email=recipient,
-            title="Requirements Confirmed Complete!",
-            message=(admin_remarks or "All enrollment requirements have been verified and marked Complete by the Registrar."),
-            missing_docs=[],
-            email_sent=email_sent,
-        )
-    elif action == "follow_up":
-        lines = [
-            f"Hi {record['student_name']}, the CMDI Registrar reviewed your {record['transaction_type']} ({record['queue_number']}).",
-            "Please check the missing / follow-up requirements listed below and upload them in your EnrollEase tracker or bring them to the Registrar.",
-        ]
-        if admin_remarks:
-            lines.append(f"Registrar Remarks: {admin_remarks}")
-        email_sent, email_detail = _send_gmail_notification(
-            to_email=recipient,
-            subject=f"[EnrollEase] Action Needed: Follow-Up Requirements ({record['queue_number']})",
-            headline="Follow-Up Requirements Needed",
-            body_lines=lines,
-            missing_docs=missing_docs,
-            badge_text="Needs Follow-Up",
-            badge_color="#d97706",
-        )
-        summary_msg = (
-            f"Missing: {', '.join(missing_docs)}. " if missing_docs else "Registrar requested a follow-up. "
-        ) + (f"Note: {admin_remarks}" if admin_remarks else "")
-        insert_notification(
-            user_id=record.get("user_id"),
-            reference_number=record["reference_number"],
-            recipient_email=recipient,
-            title="Registrar Follow-Up Needed",
-            message=summary_msg.strip(),
-            missing_docs=missing_docs,
-            email_sent=email_sent,
-        )
+    notif_title = (
+        f"Verified! Claim on {pickup_day}, {pickup_date}"
+        if new_status == "Completed"
+        else f"Follow-Up Required (Deadline: {catchup_deadline})"
+    )
+    notif_msg = (
+        f"Claim {pickup_items} on {pickup_day}, {pickup_date} ({pickup_time}) using Claim Code {record['queue_number']}."
+        if new_status == "Completed"
+        else (
+            (f"Missing requirement(s): {', '.join(missing_docs)}. " if missing_docs else "")
+            + (f"Cashier: {payment_status}. " if not cashier_verified else "")
+            + f"Submit by {catchup_deadline}."
+        ).strip()
+    )
+    insert_notification(
+        user_id=record.get("user_id"),
+        reference_number=record["reference_number"],
+        recipient_email=recipient,
+        title=notif_title,
+        message=notif_msg,
+        missing_docs=missing_docs,
+        email_sent=email_sent,
+    )
 
     return jsonify(
         {
-            "message": f"Updated {record['queue_number']} ({new_status}). {email_detail}",
+            "message": f"Saved {record['queue_number']} ({new_status}). {email_detail}",
             "record": record,
             "email_sent": email_sent,
             "email_detail": email_detail,
-        }
-    )
-
-
-@app.route("/api/queue/call-next", methods=["POST"])
-@staff_required
-def api_call_next():
-    data = request.get_json(silent=True) or {}
-    window_name = str(data.get("window_name", "Window 1")).strip()
-    if window_name not in VALID_WINDOWS:
-        window_name = "Window 1"
-
-    with state_lock:
-        next_record, source = scheduler.call_next()
-        if next_record is None:
-            return jsonify({"message": "No waiting students in queue.", "record": None}), 200
-
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        next_record["status"] = "Currently Being Served"
-        next_record["window_name"] = window_name
-        next_record["updated_at"] = now_str
-        update_transaction_status(
-            next_record["reference_number"],
-            "Currently Being Served",
-            now_str,
-            window_name=window_name,
-        )
-
-    return jsonify(
-        {
-            "message": f"Now serving {next_record['queue_number']} at {window_name}",
-            "record": next_record,
-            "source_structure": source,
         }
     )
 
@@ -1424,35 +1504,78 @@ def api_update_status(reference_number: str):
         record["status"] = new_status
         record["updated_at"] = now_str
 
-        if new_status == "Waiting":
-            record["window_name"] = ""
-            update_transaction_status(record["reference_number"], "Waiting", now_str, window_name="")
-            if old_status != "Waiting":
-                _enqueue_if_waiting(record)
+        if new_status == "Completed":
+            all_recs = hash_by_ref.values()
+            if not record.get("pickup_day"):
+                p_day, p_date, p_time = _pick_least_loaded_schedule(all_recs)
+                record["pickup_day"] = p_day
+                record["pickup_date"] = p_date
+                record["pickup_time"] = p_time
+            elif not record.get("pickup_date"):
+                record["pickup_date"] = next_date_for_weekday(record["pickup_day"], min_days_ahead=1)
+            if not record.get("pickup_items"):
+                record["pickup_items"] = (
+                    "Certificate of Registration (COR) & Validated School ID"
+                    if record["transaction_type"] == "Enrollment Assistance"
+                    else record["transaction_type"]
+                )
+            record["missing_docs"] = []
+            record["catchup_deadline"] = ""
+            record["cashier_verified"] = True
+            update_transaction_verification(
+                reference_number=record["reference_number"],
+                new_status="Completed",
+                verified_docs=record.get("verified_docs", []),
+                missing_docs=[],
+                admin_remarks=f"Verified and complete. Claim on {record['pickup_day']}, {record['pickup_date']} ({record['pickup_time']}).",
+                cashier_verified=True,
+                payment_status=record.get("payment_status", "Initial Downpayment Paid"),
+                amount_paid=record.get("amount_paid", 0.0),
+                or_number=record.get("or_number", ""),
+                pickup_day=record["pickup_day"],
+                pickup_date=record["pickup_date"],
+                pickup_time=record["pickup_time"],
+                catchup_deadline="",
+                pickup_items=record["pickup_items"],
+                updated_at=now_str,
+            )
         else:
             update_transaction_status(record["reference_number"], new_status, now_str)
+            if new_status == "Waiting" and old_status != "Waiting":
+                _enqueue_if_waiting(record)
 
     recipient = _resolve_recipient_email(record)
     email_sent = True
     email_detail = ""
     if new_status == "Completed" and recipient:
+        subject, headline, body_lines, badge_text, badge_color = _compose_auto_english_email(
+            record=record,
+            action="complete",
+            missing_docs=[],
+            cashier_verified=True,
+            amount_paid=record.get("amount_paid", 0.0),
+            scholarship_type=record.get("scholarship_type", "Not Scholar"),
+            pickup_day=record.get("pickup_day", "Monday"),
+            pickup_date=record.get("pickup_date", ""),
+            pickup_time=record.get("pickup_time", PICKUP_TIME_SLOTS[0]),
+            catchup_deadline="",
+            pickup_items=record.get("pickup_items", "Certificate of Registration (COR)"),
+        )
         email_sent, email_detail = _send_gmail_notification(
             to_email=recipient,
-            subject=f"[EnrollEase] Request Completed — {record['queue_number']}",
-            headline="Your Registrar Transaction is Complete!",
-            body_lines=[
-                f"Hi {record['student_name']}, your {record['transaction_type']} ({record['queue_number']}) has been marked Completed.",
-                "Thank you for using EnrollEase!",
-            ],
-            badge_text="Completed ✓",
-            badge_color="#059669",
+            subject=subject,
+            headline=headline,
+            body_lines=body_lines,
+            missing_docs=[],
+            badge_text=badge_text,
+            badge_color=badge_color,
         )
         insert_notification(
             user_id=record.get("user_id"),
             reference_number=record["reference_number"],
             recipient_email=recipient,
-            title="Transaction Completed",
-            message=f"Your {record['transaction_type']} ({record['queue_number']}) was marked Completed.",
+            title=f"Completed! Claim on {record.get('pickup_day', '')}, {record.get('pickup_date', '')}",
+            message=f"Present Claim Code {record['queue_number']} at the CMDI Registrar (Mon-Sat, 8:00 AM - 5:00 PM).",
             missing_docs=[],
             email_sent=email_sent,
         )
@@ -1471,6 +1594,84 @@ def api_update_status(reference_number: str):
     )
 
 
+@app.route("/api/requests/<reference_number>/pickup-claimed", methods=["POST"])
+@staff_required
+def api_toggle_pickup_claimed(reference_number: str):
+    data = request.get_json(silent=True) or {}
+    claimed = bool(data.get("claimed", True))
+
+    with state_lock:
+        record = hash_by_ref.get(reference_number.upper())
+        if record is None:
+            return jsonify({"error": "Reference number not found."}), 404
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        record["pickup_claimed"] = claimed
+        record["updated_at"] = now_str
+        update_transaction_pickup_claimed(record["reference_number"], claimed, now_str)
+
+    return jsonify(
+        {
+            "message": f"Marked {record['queue_number']} as {'Claimed' if claimed else 'Pending Claim'}.",
+            "record": record,
+        }
+    )
+
+
+@app.route("/api/requests/batch-schedule", methods=["POST"])
+@staff_required
+def api_batch_schedule():
+    """Distributes unscheduled active records evenly across Monday-Saturday (8:00 AM - 5:00 PM)."""
+    data = request.get_json(silent=True) or {}
+    forced_day = str(data.get("pickup_day", "")).strip()
+    forced_time = str(data.get("pickup_time", PICKUP_TIME_SLOTS[0])).strip() or PICKUP_TIME_SLOTS[0]
+
+    if forced_day and forced_day not in VALID_PICKUP_DAYS:
+        return jsonify({"error": "Invalid campus day (must be Monday to Saturday)."}), 400
+
+    with state_lock:
+        all_recs = hash_by_ref.values()
+        day_loads = {
+            d: sum(1 for r in all_recs if r.get("pickup_day") == d and not r.get("pickup_claimed") and r["status"] != "Cancelled")
+            for d in PICKUP_DAYS
+        }
+
+        targets = [
+            r for r in all_recs
+            if r["status"] != "Cancelled" and (not r.get("pickup_day") or not r.get("pickup_date"))
+        ]
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        scheduled_count = 0
+        for idx, rec in enumerate(targets):
+            day = forced_day or min(PICKUP_DAYS, key=lambda d: day_loads[d])
+            day_loads[day] += 1
+            p_date = next_date_for_weekday(day, min_days_ahead=1)
+            time_slot = forced_time if forced_day else PICKUP_TIME_SLOTS[idx % 2]
+            items = rec.get("pickup_items") or (
+                "Certificate of Registration (COR) & Validated School ID"
+                if rec["transaction_type"] == "Enrollment Assistance"
+                else rec["transaction_type"]
+            )
+
+            rec["pickup_day"] = day
+            rec["pickup_date"] = p_date
+            rec["pickup_time"] = time_slot
+            rec["pickup_items"] = items
+            rec["updated_at"] = now_str
+            update_transaction_pickup(
+                reference_number=rec["reference_number"],
+                pickup_day=day,
+                pickup_date=p_date,
+                pickup_time=time_slot,
+                pickup_items=items,
+                updated_at=now_str,
+            )
+            scheduled_count += 1
+
+    return jsonify({"message": f"Balanced and scheduled {scheduled_count} student record(s) across Monday-Saturday!"})
+
+
 @app.route("/api/search", methods=["GET"])
 @login_required
 def api_search():
@@ -1478,7 +1679,7 @@ def api_search():
     method = request.args.get("method", "hash").strip().lower()
 
     if not query:
-        return jsonify({"error": "Please enter a Student ID, Queue Number, or Reference Number."}), 400
+        return jsonify({"error": "Please enter a Claim Code (Q-XXXX), Reference Number, or Student ID."}), 400
 
     current_user = session["user"]
     is_staff = current_user.get("role") in ("registrar", "admin")
@@ -1536,22 +1737,19 @@ def api_search():
         enriched_results = []
         for rec in results:
             if is_staff or rec.get("user_id") == viewer_id:
-                item = dict(rec)
-                item.update(_compute_queue_position(rec))
-                enriched_results.append(item)
+                enriched_results.append(dict(rec))
             else:
                 if not (query.startswith("Q-") or query.startswith("REF-")):
                     continue
-                pos = _compute_queue_position(rec)
                 enriched_results.append(
                     {
                         "queue_number": rec["queue_number"],
                         "reference_number": rec["reference_number"],
                         "transaction_type": rec["transaction_type"],
                         "status": rec["status"],
-                        "window_name": rec.get("window_name", ""),
-                        "ahead_count": pos["ahead_count"],
-                        "est_wait_mins": pos["est_wait_mins"],
+                        "pickup_day": rec.get("pickup_day", ""),
+                        "pickup_date": rec.get("pickup_date", ""),
+                        "pickup_time": rec.get("pickup_time", ""),
                     }
                 )
 
@@ -1568,7 +1766,7 @@ def api_export_csv():
     writer = csv.writer(output)
     writer.writerow(
         [
-            "Queue Number",
+            "Claim Code",
             "Reference Number",
             "Student ID",
             "Student Name",
@@ -1576,12 +1774,19 @@ def api_export_csv():
             "Program / Strand",
             "Follow-Up Gmail",
             "Service Type",
-            "Priority",
+            "Scholarship",
+            "Payment Status",
+            "Initial Payment (PHP)",
+            "OR Number",
+            "Cashier Verified",
             "Status",
+            "Campus Day (Mon-Sat)",
+            "Campus Date",
+            "Time Slot",
+            "Catch-Up Deadline",
+            "Claim Items",
+            "Claimed",
             "Missing Docs",
-            "Admin Remarks",
-            "Window",
-            "Notes",
             "Created At",
             "Updated At",
         ]
@@ -1598,12 +1803,19 @@ def api_export_csv():
                 prog,
                 r.get("followup_email", ""),
                 r["transaction_type"],
-                r["priority_label"],
+                r.get("scholarship_type", "Not Scholar"),
+                r.get("payment_status", ""),
+                f"{r.get('amount_paid', 0):.2f}",
+                r.get("or_number", ""),
+                "Yes" if r.get("cashier_verified") else "No",
                 r["status"],
+                r.get("pickup_day", ""),
+                r.get("pickup_date", ""),
+                r.get("pickup_time", ""),
+                r.get("catchup_deadline", ""),
+                r.get("pickup_items", ""),
+                "Claimed" if r.get("pickup_claimed") else "Pending",
                 "; ".join(r.get("missing_docs", [])),
-                r.get("admin_remarks", ""),
-                r.get("window_name", ""),
-                r.get("notes", ""),
                 r["created_at"],
                 r["updated_at"],
             ]
@@ -1702,9 +1914,9 @@ def api_run_benchmark():
 @staff_required
 def api_seed_demo():
     with state_lock:
-        added = seed_demo_transactions(force=True)
+        added = seed_demo_transactions(force=True, count=200)
         rebuild_dsa_from_db()
-    return jsonify({"message": f"Loaded {added} sample students across College, SHS, and JHS!"})
+    return jsonify({"message": f"Loaded {added} Demo NPC student users & enrollment records across College, SHS, JHS, and TESDA!"})
 
 
 @app.route("/api/queue/clear", methods=["POST"])
@@ -1714,7 +1926,7 @@ def api_clear_queue():
     with state_lock:
         clear_all_transactions()
         rebuild_dsa_from_db()
-    return jsonify({"message": "All queue records cleared and reset."})
+    return jsonify({"message": "All transaction records cleared and reset."})
 
 
 # ==============================================================================
