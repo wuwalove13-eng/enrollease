@@ -752,8 +752,6 @@ def home() -> str:
     )
 
 
-@app.route("/api/sorted-students", methods=["GET"])
-@login_required
 def _extract_year_level(notes_val: str, program_val: str) -> str:
     for part in str(notes_val or "").split(" || "):
         if part.strip().startswith("Level:"):
@@ -1125,9 +1123,9 @@ def api_create_request():
         position_info = _compute_queue_position(record)
 
     queue_used = (
-        "Priority Queue (Binary Min-Heap)"
+        "Priority Lane"
         if priority_level in (1, 2)
-        else "Regular Lane (FIFO Queue)"
+        else "Regular Lane"
     )
 
     body_lines = [

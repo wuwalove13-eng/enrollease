@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>EnrollEase — CMDI Student Enrollment &amp; Registrar Queue System</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='4') }}" />
 </head>
 <body class="page-fade">
   <div id="splash-screen" class="splash-screen">
@@ -100,7 +100,7 @@
       {% if is_staff %}
       <button class="tab-btn active" data-tab="registrar">1. Staff Counter &amp; Records</button>
       <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
-      <button class="tab-btn" data-tab="sorted">3. Sorted Students (Programs / SHS / JHS)</button>
+      <button class="tab-btn" data-tab="sorted">3. Student Directory</button>
       <button class="tab-btn" data-tab="benchmark">4. Queue System &amp; Speed Test</button>
       {% if is_admin %}
       <button class="tab-btn" data-tab="admin">5. Registered Accounts</button>
@@ -108,7 +108,7 @@
       {% else %}
       <button class="tab-btn active" data-tab="kiosk">1. My Enrollment &amp; Queue</button>
       <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
-      <button class="tab-btn" data-tab="sorted">3. Sorted Students (Programs / SHS / JHS)</button>
+      <button class="tab-btn" data-tab="sorted">3. Student Directory</button>
       {% endif %}
     </div>
   </nav>
@@ -458,7 +458,7 @@
           <div id="ticket-preview" class="ticket-empty">
             <p>Fill out the form on the left to get your queue number, reference code, verification barcode, and Gmail confirmation.</p>
             <div class="mini-info">
-              <div><strong>Regular Lane:</strong> First Come, First Served (FIFO Queue)</div>
+              <div><strong>Regular Lane:</strong> First Come, First Served</div>
               <div><strong>Priority Lane:</strong> Served first based on priority level</div>
               <div><strong>Gmail Alerts:</strong> Updates &amp; missing requirements sent to your Gmail</div>
             </div>
@@ -513,8 +513,8 @@
       <div class="card highlight-card">
         <div class="card-header wrap-header">
           <div>
-            <h2>Sorted Students Directory (Programs / SHS / JHS)</h2>
-            <p class="subtext">Sorted via custom <strong>Merge Sort (O(n log n))</strong> • Grouped by Education Level &amp; Program/Strand</p>
+            <h2>Student Enrollment Directory</h2>
+            <p class="subtext">Organized by Program, Completion Status, and Year Level</p>
           </div>
           <div class="btn-group">
             <span class="pill pill-blue" id="sorted-total-badge">0 Students</span>
@@ -592,8 +592,8 @@
           <div class="search-controls">
             <input type="text" id="reg-search-input" placeholder="Reference #, Queue # (Q-0001), or Student ID..." />
             <select id="reg-search-method">
-              <option value="hash">Fast Lookup — Hash Table O(1)</option>
-              <option value="binary">Sorted Search — Merge Sort + Binary Search</option>
+              <option value="hash">Instant Search (Queue / Ref # / ID)</option>
+              <option value="binary">Sorted Search</option>
             </select>
             <button id="reg-search-btn" class="btn btn-primary">Find</button>
           </div>
@@ -613,7 +613,7 @@
         <div class="card-header wrap-header">
           <div>
             <h2>All Queue Records &amp; History</h2>
-            <p class="subtext">Sorted using custom <strong>Merge Sort (O(n log n))</strong> • Click <strong>Check Info</strong> to verify requirements, flag missing docs &amp; notify Gmail</p>
+            <p class="subtext">Click <strong>Check Info</strong> to verify requirements, flag missing documents, and notify the student via Gmail</p>
           </div>
           <div class="filter-bar">
             <select id="filter-status">
@@ -857,6 +857,6 @@
     </div>
   </footer>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='4') }}"></script>
 </body>
 </html>
