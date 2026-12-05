@@ -754,8 +754,25 @@ def home() -> str:
 
 @app.route("/api/sorted-students", methods=["GET"])
 @login_required
+def _extract_year_level(notes_val: str, program_val: str) -> str:
+    for part in str(notes_val or "").split(" || "):
+        if part.strip().startswith("Level:"):
+            val = part.split(":", 1)[1].strip()
+            if val:
+                return val
+    up = str(program_val or "").upper()
+    for g in ("GRADE 7", "GRADE 8", "GRADE 9", "GRADE 10", "GRADE 11", "GRADE 12"):
+        if g in up:
+            return g.title()
+    if "TESDA" in up:
+        return "TESDA Trainee"
+    return "Unspecified Level"
+
+
+@app.route("/api/sorted-students", methods=["GET"])
+@login_required
 def api_sorted_students():
-    """Returns students sorted per Education Level (College / SHS / JHS / TESDA) and Program via Merge Sort."""
+    """Returns students sorted by Level, Program, Complete/Not Complete, and Year/Grade Level via Merge Sort."""
     level_filter = request.args.get("level", "ALL").strip()
     program_filter = request.args.get("program", "ALL").strip()
     search_q = request.args.get("q", "").strip().lower()
@@ -766,6 +783,20 @@ def api_sorted_students():
     viewer_id = current_user.get("id")
 
     level_rank = {"College": 1, "SHS": 2, "JHS": 3, "TESDA": 4, "Other Services": 5}
+    year_rank = {
+        "1st Year": 1,
+        "2nd Year": 2,
+        "3rd Year": 3,
+        "4th Year": 4,
+        "Grade 11": 5,
+        "Grade 12": 6,
+        "Grade 7": 7,
+        "Grade 8": 8,
+        "Grade 9": 9,
+        "Grade 10": 10,
+        "TESDA Trainee": 11,
+        "Unspecified Level": 99,
+    }
 
     with state_lock:
         all_records = list(hash_by_ref.values())
@@ -775,6 +806,8 @@ def api_sorted_students():
 
     for rec in all_records:
         lvl, prog = infer_level_and_program(rec.get("program", ""), rec.get("notes", ""), rec.get("transaction_type", ""))
+        yr_lvl = _extract_year_level(rec.get("notes", ""), prog)
+
         available_programs.setdefault(lvl, [])
         if prog and prog not in available_programs[lvl]:
             available_programs[lvl].append(prog)
@@ -788,10 +821,11 @@ def api_sorted_students():
         display_name = rec["student_name"] if (is_staff or is_mine) else _mask_student_name(rec["student_name"])
 
         if search_q:
-            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl}".lower()
+            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl} {yr_lvl} {rec['status']}".lower()
             if search_q not in hay:
                 continue
 
+        is_complete = rec["status"] == "Completed"
         enriched.append(
             {
                 "queue_number": rec["queue_number"],
@@ -800,6 +834,8 @@ def api_sorted_students():
                 "student_name": display_name,
                 "education_level": lvl,
                 "program": prog,
+                "year_level": yr_lvl,
+                "is_complete": is_complete,
                 "transaction_type": rec["transaction_type"],
                 "priority_level": rec["priority_level"],
                 "status": rec["status"],
@@ -808,22 +844,24 @@ def api_sorted_students():
             }
         )
 
+    # 1) Sort students inside each group (A-Z, Z-A, or Queue #)
     if sort_order == "queue":
-        sorted_list = merge_sort(
-            enriched,
-            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["queue_number"]),
-        )
+        sorted_inner = merge_sort(enriched, key_func=lambda r: r["queue_number"])
     elif sort_order == "desc":
-        sorted_list = merge_sort(
-            enriched,
-            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["student_name"].lower()),
-            reverse=True,
-        )
+        sorted_inner = merge_sort(enriched, key_func=lambda r: r["student_name"].lower(), reverse=True)
     else:
-        sorted_list = merge_sort(
-            enriched,
-            key_func=lambda r: (level_rank.get(r["education_level"], 9), r["program"].upper(), r["student_name"].lower()),
-        )
+        sorted_inner = merge_sort(enriched, key_func=lambda r: r["student_name"].lower())
+
+    # 2) Stable Merge Sort by Education Level -> Program -> Complete/Not Complete -> Year Level (1st to 4th)
+    sorted_list = merge_sort(
+        sorted_inner,
+        key_func=lambda r: (
+            level_rank.get(r["education_level"], 9),
+            r["program"].upper(),
+            0 if r["is_complete"] else 1,
+            year_rank.get(r["year_level"], 50),
+        ),
+    )
 
     grouped: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     for item in sorted_list:
@@ -835,6 +873,7 @@ def api_sorted_students():
     return jsonify(
         {
             "total": len(sorted_list),
+            "students": sorted_list,
             "grouped": grouped,
             "programs_by_level": available_programs,
             "is_staff": is_staff,
