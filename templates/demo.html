@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en" class="auth-html">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Demo Sandbox — EnrollEase</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='9') }}" />
+</head>
+<body class="auth-body page-fade">
+  <div class="auth-bg-orbs" aria-hidden="true">
+    <div class="auth-orb auth-orb-1"></div>
+    <div class="auth-orb auth-orb-2"></div>
+  </div>
+  <div class="auth-wrapper">
+    <div class="auth-brand">
+      <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="brand-logo-img auth-logo-img" />
+      <div>
+        <h1>EnrollEase Demo</h1>
+        <p>Isolated Testing Sandbox (200 Sample Students)</p>
+      </div>
+    </div>
+    <div class="card auth-card">
+      <h2 style="color:var(--navy-dark);font-size:1.15rem;margin-bottom:6px;">Select Demo Role</h2>
+      <p class="subtext" style="margin-bottom:14px;">All actions here use isolated sample data and never affect real student or admin records.</p>
+      <div id="demo-error" class="auth-alert hidden"></div>
+      <div class="form-stack">
+        <button type="button" class="btn btn-primary btn-lg js-demo-role" data-role="student">Enter as Demo Student</button>
+        <button type="button" class="btn btn-outline btn-lg js-demo-role" data-role="registrar">Enter as Demo Registrar (200 NPCs)</button>
+        <button type="button" class="btn btn-secondary btn-lg js-demo-role" data-role="admin">Enter as Demo Admin (200 NPCs)</button>
+      </div>
+      <div class="auth-divider"><span>OR</span></div>
+      <a href="/login" class="btn btn-outline" style="width:100%;">← Back to Sign In</a>
+    </div>
+  </div>
+  <script>
+    document.querySelectorAll(".js-demo-role").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const err = document.getElementById("demo-error");
+        err.classList.add("hidden");
+        btn.disabled = true;
+        try {
+          const res = await fetch("/auth/demo-login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: btn.dataset.role }),
+          });
+          const data = await res.json();
+          if (!res.ok) { err.textContent = data.error || "Demo login failed."; err.classList.remove("hidden"); btn.disabled = false; return; }
+          window.location.href = data.redirect || "/";
+        } catch {
+          err.textContent = "Network error."; err.classList.remove("hidden"); btn.disabled = false;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

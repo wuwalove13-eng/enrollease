@@ -481,6 +481,7 @@ def _set_user_session(user: Dict[str, Any], demo_mode: Optional[bool] = None) ->
     is_demo_user = bool(user.get("is_demo"))
     if demo_mode is None:
         demo_mode = is_demo_user
+    session.pop("is_demo_portal", None)
     session["demo_mode"] = bool(demo_mode)
     session["user"] = {
         "id": user["id"],
@@ -592,23 +593,38 @@ def auth_login():
     return jsonify({"message": "Signed in successfully!", "redirect": url_for("home")})
 
 
+@app.route("/demo", methods=["GET"])
+def demo_page():
+    return render_template("demo.html")
+
+
 @app.route("/auth/demo-login", methods=["POST"])
 def auth_demo_login():
-    """Demo Student Account Sign-In (isolated Demo Sandbox)."""
+    """Isolated Demo Sandbox Sign-In (200 NPCs)."""
     data = request.get_json(silent=True) or {}
     role = str(data.get("role", "student")).strip().lower()
-    if role != "student":
-        return jsonify({"error": "Admin and Registrar access requires the Staff PIN Code."}), 403
+    email_map = {
+        "student": "student@enrollease.edu",
+        "registrar": "registrar@enrollease.edu",
+        "admin": "admin@enrollease.edu",
+    }
+    target_email = email_map.get(role)
+    if not target_email:
+        return jsonify({"error": "Invalid demo role."}), 400
 
-    user = get_user_by_email("student@enrollease.edu")
+    user = get_user_by_email(target_email)
     if user is None:
         seed_default_accounts()
-        user = get_user_by_email("student@enrollease.edu")
+        user = get_user_by_email(target_email)
     if user is None:
-        return jsonify({"error": "Demo student account unavailable."}), 404
+        return jsonify({"error": "Demo account unavailable."}), 404
 
+    seed_demo_transactions(force=False, count=200)
+    with state_lock:
+        rebuild_dsa_from_db()
     _set_user_session(user, demo_mode=True)
-    return jsonify({"message": "Signed in to Demo Sandbox as Demo Student!", "redirect": url_for("home")})
+    session["is_demo_portal"] = True
+    return jsonify({"message": f"Signed in to Demo Sandbox as {role.title()}!", "redirect": url_for("home")})
 
 
 @app.route("/auth/staff-login", methods=["POST"])

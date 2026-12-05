@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>EnrollEase — CMDI Online Enrollment &amp; Express Claim System</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='7') }}" />
 </head>
@@ -37,10 +37,8 @@
           <span class="pill pill-amber" style="padding:2px 7px;font-size:0.68rem;">DEMO</span>
           {% endif %}
         </div>
-        {% if is_staff %}
-        <button type="button" id="toggle-demo-mode-btn" class="btn btn-sm {{ 'btn-primary' if demo_mode else 'btn-secondary' }}" data-demo="{{ '1' if demo_mode else '0' }}">
-          {{ 'Exit Demo (Go Live)' if demo_mode else 'Demo Sandbox (200 NPCs)' }}
-        </button>
+        {% if demo_mode %}
+        <a href="/logout" class="btn btn-sm btn-primary">Exit Demo</a>
         {% endif %}
         <a href="/logout" class="btn-logout">Logout</a>
         {% else %}
@@ -237,7 +235,7 @@
 
             <div class="grid-2">
               <div class="form-group">
-                <label for="student_name">Student Full Name * (Letters only)</label>
+                <label for="student_name">Student Full Name *</label>
                 <input
                   type="text"
                   id="student_name"
@@ -363,13 +361,13 @@
 
               <div class="grid-2 mt-12">
                 <div class="form-group">
-                  <label for="cmdi_mobile">Mobile Number * (09XXXXXXXXX)</label>
+                  <label for="cmdi_mobile">Mobile Number *</label>
                   <input type="tel" id="cmdi_mobile" placeholder="e.g., 09171234567" maxlength="13" />
                   <small class="field-error" id="err-cmdi_mobile"></small>
                 </div>
 
                 <div class="form-group">
-                  <label for="cmdi_guardian">Guardian Full Name * (Letters only)</label>
+                  <label for="cmdi_guardian">Guardian Full Name *</label>
                   <input type="text" id="cmdi_guardian" placeholder="e.g., Maria Dela Cruz" />
                   <small class="field-error" id="err-cmdi_guardian"></small>
                 </div>
@@ -500,17 +498,15 @@
     {% if is_staff %}
     <!-- STAFF EXPRESS COUNTER & VERIFICATION HUB -->
     <section id="tab-registrar" class="tab-panel active">
+      {% if demo_mode %}
       <div class="info-callout mb-16" id="staff-mode-banner" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <strong id="staff-mode-title">{{ 'DEMO SANDBOX ACTIVE (200 NPCs)' if demo_mode else 'LIVE WORK MODE (Real Students Only — 0 NPCs)' }}</strong>
-          <div class="subtext" id="staff-mode-sub">
-            {{ 'Showing isolated Demo Sandbox data. Real Google/student enrollments are kept completely separate.' if demo_mode else 'Clean production database showing only real enrolled students. Switch to Demo Sandbox anytime to test with 200 NPCs.' }}
-          </div>
+          <strong>DEMO SANDBOX ACTIVE (200 Sample Students)</strong>
+          <div class="subtext">Isolated testing environment. Real student and admin records are kept completely separate.</div>
         </div>
-        <button type="button" id="banner-toggle-demo-btn" class="btn btn-sm {{ 'btn-outline' if demo_mode else 'btn-primary' }}">
-          {{ 'Switch Back to Live Work Mode' if demo_mode else 'Open Demo Sandbox (200 NPCs)' }}
-        </button>
+        <a href="/logout" class="btn btn-sm btn-outline">Exit Demo</a>
       </div>
+      {% endif %}
 
       <div class="stats-row">
         <div class="stat-box"><span class="stat-label">Total Students</span><strong class="stat-val" id="stat-total">0</strong></div>
@@ -553,7 +549,7 @@
             <div class="btn-group">
               <a href="/api/export/csv" class="btn btn-secondary btn-sm">Export CSV</a>
               {% if is_admin %}
-              <button id="reset-demo-btn" class="btn btn-danger-outline btn-sm">Clear Current Mode Records</button>
+{% if demo_mode %}<button id="reset-demo-btn" class="btn btn-danger-outline btn-sm">Reset Demo Records</button>{% endif %}
               {% endif %}
             </div>
           </div>
@@ -569,7 +565,7 @@
             <p class="subtext">Click <strong>Check Info</strong> to inspect all student details, verify Cashier payment (max PHP 500), and send zero-typing Gmail updates</p>
           </div>
           <div class="btn-group">
-            <button type="button" id="seed-demo-reg-btn" class="btn btn-outline btn-sm">+ Reset &amp; Load 200 Demo NPCs</button>
+{% if demo_mode %}<button type="button" id="seed-demo-reg-btn" class="btn btn-outline btn-sm">+ Reload 200 Demo NPCs</button>{% endif %}
             <button type="button" id="batch-schedule-btn" class="btn btn-primary btn-sm">Auto-Balance Mon–Sat</button>
           </div>
         </div>
@@ -646,12 +642,12 @@
       <div class="card highlight-card">
         <div class="card-header wrap-header">
           <div>
-            <h2>Student Enrollment Directory (Staff Only)</h2>
+            <h2>Student Enrollment Directory</h2>
             <p class="subtext">Organized by Program, Completion Status, and Year Level</p>
           </div>
           <div class="btn-group">
             <span class="pill pill-blue" id="sorted-total-badge">0 Students</span>
-            <button type="button" id="seed-demo-students-btn" class="btn btn-outline btn-sm">+ Reset &amp; Load 200 Demo NPCs</button>
+{% if demo_mode %}<button type="button" id="seed-demo-students-btn" class="btn btn-outline btn-sm">+ Reload 200 Demo NPCs</button>{% endif %}
           </div>
         </div>
 
@@ -747,10 +743,10 @@
       <div class="card mt-16">
         <div class="card-header">
           <h2>Add New Staff / Admin / Student Account</h2>
-          <span class="pill pill-red">Admin Only</span>
+          
         </div>
         <form id="admin-create-user-form" class="admin-form-grid" novalidate>
-          <input type="text" id="adm-name" placeholder="Full Name (Letters only) *" required />
+          <input type="text" id="adm-name" placeholder="Full Name *" required />
           <input type="email" id="adm-email" placeholder="Email Address *" required />
           <input type="text" id="adm-sid" placeholder="Student ID (Optional)" />
           <select id="adm-role">
