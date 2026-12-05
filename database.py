@@ -1,7 +1,7 @@
 """
 database.py
 Persistent SQLite Storage Layer for EnrollEase:
-Transactions + Users + Notifications + Cashier (Max P500) + Mon-Sat Schedule + 200 NPCs.
+Strict isolation between Real Work Data (is_demo=0) and Demo Sandbox (is_demo=1, 200 NPCs).
 """
 
 import json
@@ -40,7 +40,6 @@ def _parse_json_list(raw_val: Any) -> List[Any]:
 
 
 def next_date_for_weekday(day_name: str, min_days_ahead: int = 1) -> str:
-    """Returns the next upcoming YYYY-MM-DD calendar date matching day_name (Monday..Saturday)."""
     target_idx = PICKUP_DAYS.index(day_name) if day_name in PICKUP_DAYS else 0
     base = datetime.now().date() + timedelta(days=max(0, min_days_ahead))
     days_until = (target_idx - base.weekday()) % 7
@@ -48,7 +47,6 @@ def next_date_for_weekday(day_name: str, min_days_ahead: int = 1) -> str:
 
 
 def default_catchup_deadline() -> str:
-    """Returns the upcoming Saturday (at least 2 days ahead) as the follow-up deadline."""
     return next_date_for_weekday("Saturday", min_days_ahead=2)
 
 
@@ -57,7 +55,6 @@ def infer_level_and_program(
     notes_val: str = "",
     tx_type: str = "",
 ) -> Tuple[str, str]:
-    """Determines Education Level (College / SHS / JHS / TESDA / Other) and Program."""
     prog = (program_val or "").strip()
     if not prog and notes_val:
         m = re.search(r"Course:\s*([^|]+)", notes_val)
@@ -104,6 +101,7 @@ def _row_to_tx(row: sqlite3.Row) -> Dict[str, Any]:
     item["catchup_deadline"] = item.get("catchup_deadline") or ""
     item["pickup_items"] = item.get("pickup_items") or ""
     item["pickup_claimed"] = bool(item.get("pickup_claimed"))
+    item["is_demo"] = bool(item.get("is_demo"))
 
     lvl = item.get("education_level") or ""
     prog = item.get("program") or ""
@@ -150,6 +148,7 @@ def init_db(db_path: str = DB_PATH) -> None:
                 catchup_deadline TEXT DEFAULT '',
                 pickup_items TEXT DEFAULT '',
                 pickup_claimed INTEGER DEFAULT 0,
+                is_demo INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -166,6 +165,7 @@ def init_db(db_path: str = DB_PATH) -> None:
                 role TEXT NOT NULL DEFAULT 'student',
                 auth_provider TEXT NOT NULL DEFAULT 'local',
                 google_sub TEXT DEFAULT '',
+                is_demo INTEGER DEFAULT 0,
                 last_login TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             )
@@ -187,7 +187,6 @@ def init_db(db_path: str = DB_PATH) -> None:
             """
         )
 
-        # Safe schema migrations for existing enrollease.db files
         tx_cols = {row["name"] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()}
         migrations = [
             ("window_name", "TEXT DEFAULT ''"),
@@ -210,6 +209,7 @@ def init_db(db_path: str = DB_PATH) -> None:
             ("catchup_deadline", "TEXT DEFAULT ''"),
             ("pickup_items", "TEXT DEFAULT ''"),
             ("pickup_claimed", "INTEGER DEFAULT 0"),
+            ("is_demo", "INTEGER DEFAULT 0"),
         ]
         for col_name, col_def in migrations:
             if col_name not in tx_cols:
@@ -218,23 +218,32 @@ def init_db(db_path: str = DB_PATH) -> None:
         user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "last_login" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN last_login TEXT DEFAULT ''")
+        if "is_demo" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN is_demo INTEGER DEFAULT 0")
 
+        # Tag existing NPC demo data cleanly as is_demo=1 so Real Mode stays 0-NPC pure
+        conn.execute("UPDATE users SET is_demo = 1 WHERE auth_provider = 'npc-demo' OR LOWER(email) = 'student@enrollease.edu'")
+        conn.execute(
+            """
+            UPDATE transactions
+            SET is_demo = 1
+            WHERE LOWER(followup_email) LIKE 'npc.student%@cmdi.edu.ph'
+               OR LOWER(followup_email) = 'student@enrollease.edu'
+               OR user_id IN (SELECT id FROM users WHERE is_demo = 1)
+            """
+        )
         conn.commit()
 
 
 def fetch_all_transactions(db_path: str = DB_PATH) -> List[Dict[str, Any]]:
     with get_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM transactions ORDER BY arrival_seq ASC"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM transactions ORDER BY arrival_seq ASC").fetchall()
         return [_row_to_tx(row) for row in rows]
 
 
 def get_next_arrival_seq(db_path: str = DB_PATH) -> int:
     with get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT COALESCE(MAX(arrival_seq), 0) AS max_seq FROM transactions"
-        ).fetchone()
+        row = conn.execute("SELECT COALESCE(MAX(arrival_seq), 0) AS max_seq FROM transactions").fetchone()
         return int(row["max_seq"]) + 1
 
 
@@ -257,8 +266,8 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
                 education_level, program, scholarship_type, payment_status,
                 amount_paid, or_number, cashier_verified,
                 pickup_day, pickup_date, pickup_time, catchup_deadline,
-                pickup_items, pickup_claimed, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                pickup_items, pickup_claimed, is_demo, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["arrival_seq"],
@@ -291,6 +300,7 @@ def insert_transaction(record: Dict[str, Any], db_path: str = DB_PATH) -> None:
                 record.get("catchup_deadline", ""),
                 record.get("pickup_items", ""),
                 1 if record.get("pickup_claimed") else 0,
+                1 if record.get("is_demo") else 0,
                 record["created_at"],
                 record["updated_at"],
             ),
@@ -307,11 +317,7 @@ def update_transaction_status(
     timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_connection(db_path) as conn:
         cur = conn.execute(
-            """
-            UPDATE transactions
-            SET status = ?, updated_at = ?
-            WHERE reference_number = ?
-            """,
+            "UPDATE transactions SET status = ?, updated_at = ? WHERE reference_number = ?",
             (new_status, timestamp, reference_number),
         )
         conn.commit()
@@ -393,11 +399,7 @@ def update_transaction_pickup(
         cur = conn.execute(
             """
             UPDATE transactions
-            SET pickup_day = ?,
-                pickup_date = ?,
-                pickup_time = ?,
-                pickup_items = ?,
-                updated_at = ?
+            SET pickup_day = ?, pickup_date = ?, pickup_time = ?, pickup_items = ?, updated_at = ?
             WHERE reference_number = ?
             """,
             (pickup_day, pickup_date, pickup_time, pickup_items, timestamp, reference_number),
@@ -415,11 +417,7 @@ def update_transaction_pickup_claimed(
     timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_connection(db_path) as conn:
         cur = conn.execute(
-            """
-            UPDATE transactions
-            SET pickup_claimed = ?, updated_at = ?
-            WHERE reference_number = ?
-            """,
+            "UPDATE transactions SET pickup_claimed = ?, updated_at = ? WHERE reference_number = ?",
             (1 if claimed else 0, timestamp, reference_number),
         )
         conn.commit()
@@ -435,21 +433,25 @@ def update_transaction_followup_email(
     timestamp = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_connection(db_path) as conn:
         cur = conn.execute(
-            """
-            UPDATE transactions
-            SET followup_email = ?, updated_at = ?
-            WHERE reference_number = ?
-            """,
+            "UPDATE transactions SET followup_email = ?, updated_at = ? WHERE reference_number = ?",
             (followup_email, timestamp, reference_number),
         )
         conn.commit()
         return cur.rowcount > 0
 
 
-def clear_all_transactions(db_path: str = DB_PATH) -> None:
+def clear_transactions_by_mode(is_demo: Optional[bool] = None, db_path: str = DB_PATH) -> None:
     with get_connection(db_path) as conn:
-        conn.execute("DELETE FROM transactions")
-        conn.execute("DELETE FROM notifications")
+        if is_demo is None:
+            conn.execute("DELETE FROM transactions")
+            conn.execute("DELETE FROM notifications")
+        else:
+            flag = 1 if is_demo else 0
+            conn.execute(
+                "DELETE FROM notifications WHERE reference_number IN (SELECT reference_number FROM transactions WHERE is_demo = ?)",
+                (flag,),
+            )
+            conn.execute("DELETE FROM transactions WHERE is_demo = ?", (flag,))
         conn.commit()
 
 
@@ -501,11 +503,7 @@ def fetch_notifications_for_user(
     with get_connection(db_path) as conn:
         if user_id is not None and reference_number:
             rows = conn.execute(
-                """
-                SELECT * FROM notifications
-                WHERE user_id = ? OR reference_number = ?
-                ORDER BY id DESC LIMIT ?
-                """,
+                "SELECT * FROM notifications WHERE user_id = ? OR reference_number = ? ORDER BY id DESC LIMIT ?",
                 (user_id, reference_number, limit),
             ).fetchall()
         elif user_id is not None:
@@ -532,40 +530,52 @@ def fetch_notifications_for_user(
 
 def get_user_by_email(email: str, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
     with get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
-            (email.strip(),),
-        ).fetchone()
-        return dict(row) if row else None
+        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["is_demo"] = bool(d.get("is_demo"))
+        return d
 
 
 def get_user_by_id(user_id: int, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        d = dict(row)
+        d["is_demo"] = bool(d.get("is_demo"))
+        return d
 
 
 def get_user_by_google_sub(google_sub: str, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
     if not google_sub:
         return None
     with get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE google_sub = ?",
-            (google_sub,),
-        ).fetchone()
-        return dict(row) if row else None
+        row = conn.execute("SELECT * FROM users WHERE google_sub = ?", (google_sub,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["is_demo"] = bool(d.get("is_demo"))
+        return d
 
 
-def fetch_all_users(db_path: str = DB_PATH) -> List[Dict[str, Any]]:
+def fetch_all_users(include_demo: bool = False, db_path: str = DB_PATH) -> List[Dict[str, Any]]:
     with get_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT id, full_name, email, student_id, role, auth_provider, last_login, created_at
-            FROM users
-            ORDER BY id DESC
-            """
-        ).fetchall()
-        return [dict(row) for row in rows]
+        if include_demo:
+            rows = conn.execute(
+                "SELECT id, full_name, email, student_id, role, auth_provider, is_demo, last_login, created_at FROM users ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, full_name, email, student_id, role, auth_provider, is_demo, last_login, created_at FROM users WHERE is_demo = 0 ORDER BY id DESC"
+            ).fetchall()
+        res = []
+        for row in rows:
+            d = dict(row)
+            d["is_demo"] = bool(d.get("is_demo"))
+            res.append(d)
+        return res
 
 
 def create_user(
@@ -576,6 +586,7 @@ def create_user(
     role: str = "student",
     auth_provider: str = "local",
     google_sub: str = "",
+    is_demo: bool = False,
     db_path: str = DB_PATH,
 ) -> Dict[str, Any]:
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -586,8 +597,8 @@ def create_user(
             """
             INSERT INTO users (
                 full_name, email, student_id, password_hash,
-                role, auth_provider, google_sub, last_login, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                role, auth_provider, google_sub, is_demo, last_login, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 full_name.strip(),
@@ -597,14 +608,16 @@ def create_user(
                 role,
                 auth_provider,
                 google_sub,
+                1 if is_demo else 0,
                 now_str,
                 now_str,
             ),
         )
         conn.commit()
-        user_id = cur.lastrowid
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return dict(row)
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        d = dict(row)
+        d["is_demo"] = bool(d.get("is_demo"))
+        return d
 
 
 def update_user_last_login(user_id: int, db_path: str = DB_PATH) -> None:
@@ -643,6 +656,7 @@ def seed_default_accounts(db_path: str = DB_PATH) -> None:
             password_hash=generate_password_hash("admin123"),
             role="admin",
             auth_provider="local",
+            is_demo=False,
             db_path=db_path,
         )
     if get_user_by_email("registrar@enrollease.edu", db_path=db_path) is None:
@@ -653,6 +667,7 @@ def seed_default_accounts(db_path: str = DB_PATH) -> None:
             password_hash=generate_password_hash("registrar123"),
             role="registrar",
             auth_provider="local",
+            is_demo=False,
             db_path=db_path,
         )
     if get_user_by_email("student@enrollease.edu", db_path=db_path) is None:
@@ -662,19 +677,21 @@ def seed_default_accounts(db_path: str = DB_PATH) -> None:
             student_id="2025-00101",
             password_hash=generate_password_hash("student123"),
             role="student",
-            auth_provider="local",
+            auth_provider="demo",
+            is_demo=True,
             db_path=db_path,
         )
 
 
 def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str = DB_PATH) -> int:
     """
-    Seeds `count` (default 200) realistic NPC student accounts + enrollment/queue
-    records across College, SHS, JHS, and TESDA with Mon-Sat schedules and Cashier P500 tracking.
+    Seeds `count` (default 200) realistic NPC student accounts + transactions strictly
+    tagged with `is_demo = 1` so Real Work Accounts NEVER see them.
     """
-    existing_txs = fetch_all_transactions(db_path=db_path)
-    if not force and len(existing_txs) > 0:
-        return 0
+    with get_connection(db_path) as conn:
+        existing_demo = conn.execute("SELECT COUNT(*) AS c FROM transactions WHERE is_demo = 1").fetchone()["c"]
+        if not force and existing_demo > 0:
+            return 0
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     date_tag = datetime.now().strftime("%Y%m%d")
@@ -771,6 +788,9 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
     day_dates = {d: next_date_for_weekday(d, min_days_ahead=1) for d in PICKUP_DAYS}
 
     with get_connection(db_path) as conn:
+        if force:
+            conn.execute("DELETE FROM transactions WHERE is_demo = 1")
+
         max_seq_row = conn.execute("SELECT COALESCE(MAX(arrival_seq), 0) AS m FROM transactions").fetchone()
         start_seq = int(max_seq_row["m"]) + 1
 
@@ -795,8 +815,8 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
                     """
                     INSERT INTO users (
                         full_name, email, student_id, password_hash,
-                        role, auth_provider, google_sub, last_login, created_at
-                    ) VALUES (?, ?, ?, ?, 'student', 'npc-demo', '', ?, ?)
+                        role, auth_provider, google_sub, is_demo, last_login, created_at
+                    ) VALUES (?, ?, ?, ?, 'student', 'npc-demo', '', 1, ?, ?)
                     """,
                     (full_name, email, sid, shared_npc_hash, now_str, now_str),
                 )
@@ -828,7 +848,7 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
                 prio_label = "Priority 2 (Graduating / Urgent)"
             else:
                 prio = 3
-                prio_label = "Regular (First Come, First Served)"
+                prio_label = "Regular (Standard Schedule)"
 
             scholarship_type = scholarships[idx % len(scholarships)]
             pickup_day = PICKUP_DAYS[idx % len(PICKUP_DAYS)]
@@ -854,8 +874,6 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
                 or_number = f"OR-{51000 + seq}"
                 cashier_verified = 1 if idx >= 80 else 0
 
-            # Status mix across 200 NPCs:
-            # ~75 Waiting, ~30 Needs Follow-Up, ~83 Completed, ~12 Cancelled
             if idx < 75:
                 status = "Waiting"
                 verified_docs = list(full_reqs[:-1]) if (idx % 5 == 0) else list(full_reqs)
@@ -935,6 +953,7 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
                     catchup_deadline,
                     pickup_items,
                     pickup_claimed,
+                    1,
                     now_str,
                     now_str,
                 )
@@ -950,8 +969,8 @@ def seed_demo_transactions(force: bool = False, count: int = 200, db_path: str =
                 education_level, program, scholarship_type, payment_status,
                 amount_paid, or_number, cashier_verified,
                 pickup_day, pickup_date, pickup_time, catchup_deadline,
-                pickup_items, pickup_claimed, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                pickup_items, pickup_claimed, is_demo, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             tx_rows,
         )
