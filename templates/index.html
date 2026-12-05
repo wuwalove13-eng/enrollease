@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>EnrollEase — CMDI Student Enrollment &amp; Registrar Queue System</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body class="page-fade">
   <div id="splash-screen" class="splash-screen">
     <div class="splash-content">
-      <div class="splash-logo">EE</div>
+      <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="splash-logo-img" />
       <h1 class="splash-title">EnrollEase</h1>
       <p class="splash-sub">Welcome, {{ user.full_name if user else 'Guest' }}</p>
       <div class="splash-loader"><div class="splash-loader-bar"></div></div>
@@ -22,7 +22,7 @@
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <div class="brand-logo">EE</div>
+        <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="brand-logo-img" />
         <div>
           <h1>EnrollEase</h1>
           <p>CMDI Student Enrollment &amp; Registrar Queue System</p>
@@ -50,18 +50,65 @@
     </div>
   </header>
 
+  <!-- GCASH-STYLE MOBILE HERO QUICK ACTIONS (VISIBLE SA CP) -->
+  <section class="gcash-mobile-hub">
+    <div class="gcash-status-strip">
+      <div>
+        <small>NOW SERVING</small>
+        <strong id="mobile-now-serving">—</strong>
+      </div>
+      <span class="pill pill-green"><span class="live-dot"></span> Live</span>
+    </div>
+    <div class="gcash-action-card">
+      <div class="gcash-quick-grid">
+        {% if is_staff %}
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="registrar">
+          <span class="gcash-ico gi-blue">📋</span>
+          <span>Counter</span>
+        </button>
+        {% else %}
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="kiosk">
+          <span class="gcash-ico gi-orange">🎫</span>
+          <span>Get Queue</span>
+        </button>
+        {% endif %}
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="monitor">
+          <span class="gcash-ico gi-blue">📺</span>
+          <span>Live Board</span>
+        </button>
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="sorted">
+          <span class="gcash-ico gi-green">🎓</span>
+          <span>Students</span>
+        </button>
+        {% if is_staff %}
+        <button type="button" class="gcash-quick-btn js-mobile-nav" data-tab="benchmark">
+          <span class="gcash-ico gi-navy">⚡</span>
+          <span>Speed Test</span>
+        </button>
+        {% else %}
+        <button type="button" class="gcash-quick-btn" id="mobile-staff-btn">
+          <span class="gcash-ico gi-navy">🔐</span>
+          <span>Demo/Staff</span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
   <nav class="nav-tabs">
     <div class="container nav-inner">
       {% if is_staff %}
       <button class="tab-btn active" data-tab="registrar">1. Staff Counter &amp; Records</button>
       <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
-      <button class="tab-btn" data-tab="benchmark">3. Queue System &amp; Speed Test</button>
+      <button class="tab-btn" data-tab="sorted">3. Sorted Students (Programs / SHS / JHS)</button>
+      <button class="tab-btn" data-tab="benchmark">4. Queue System &amp; Speed Test</button>
       {% if is_admin %}
-      <button class="tab-btn" data-tab="admin">4. Registered Accounts</button>
+      <button class="tab-btn" data-tab="admin">5. Registered Accounts</button>
       {% endif %}
       {% else %}
       <button class="tab-btn active" data-tab="kiosk">1. My Enrollment &amp; Queue</button>
       <button class="tab-btn" data-tab="monitor">2. Now Serving Board</button>
+      <button class="tab-btn" data-tab="sorted">3. Sorted Students (Programs / SHS / JHS)</button>
       {% endif %}
     </div>
   </nav>
@@ -73,7 +120,6 @@
     <!-- STUDENT ENROLLMENT TRACKER (LOCKED AFTER ENROLLING) + REQUEST FORM -->
     <section id="tab-kiosk" class="tab-panel active">
 
-      <!-- LOCKED ENROLLMENT TRACKER (VISIBLE ONCE STUDENT ENROLLS) -->
       <div id="my-enrollment-section" class="hidden mb-16">
         <div class="card highlight-card">
           <div class="card-header wrap-header">
@@ -90,7 +136,6 @@
           <div id="tracker-turn-alert" class="turn-alert hidden"></div>
 
           <div class="grid-2 mt-12">
-            <!-- Left: Ticket Slip + Editable Follow-Up Gmail -->
             <div>
               <div class="ticket-card">
                 <div class="ticket-q" id="tracker-q-num">Q-0000</div>
@@ -104,7 +149,6 @@
                 </div>
               </div>
 
-              <!-- Editable Follow-Up Gmail -->
               <div class="info-section-box mt-12">
                 <label for="tracker-followup-email-input" style="font-size:0.84rem;font-weight:700;display:block;">
                   Gmail for Enrollment Updates / Follow-Up
@@ -116,7 +160,6 @@
               </div>
             </div>
 
-            <!-- Right: Remarks, Checklist, Follow-Up Upload & Notifications -->
             <div class="form-stack">
               <div id="tracker-remarks-box" class="info-section-box hidden"></div>
 
@@ -125,7 +168,6 @@
                 <div id="tracker-checklist" class="tracker-checklist mt-12"></div>
               </div>
 
-              <!-- In-App Follow-Up Upload (Visible when missing docs or Needs Follow-Up) -->
               <div id="tracker-followup-upload-card" class="photo-upload-box hidden">
                 <strong style="font-size:0.88rem;color:var(--navy-dark);">Upload Follow-Up / Missing Requirement</strong>
                 <p class="subtext">Upload a photo of your missing document so the Registrar can verify it without re-queuing.</p>
@@ -163,7 +205,6 @@
             <span class="pill pill-blue">Online Queue Form</span>
           </div>
           <form id="request-form" class="form-stack" novalidate>
-            <!-- MAGKATABI: STUDENT TYPE + OPTIONAL STUDENT ID -->
             <div class="grid-2">
               <div class="form-group">
                 <label for="cmdi_student_type">Enrollment / Student Type *</label>
@@ -253,6 +294,10 @@
                   <option value="SHS-STEM">SHS - STEM</option>
                   <option value="SHS-GAS">SHS - GAS</option>
                   <option value="SHS-TVL">SHS - TVL</option>
+                  <option value="JHS-Grade 7">JHS - Grade 7</option>
+                  <option value="JHS-Grade 8">JHS - Grade 8</option>
+                  <option value="JHS-Grade 9">JHS - Grade 9</option>
+                  <option value="JHS-Grade 10">JHS - Grade 10</option>
                 </select>
                 <small class="field-error" id="err-cmdi_prev_program"></small>
               </div>
@@ -269,12 +314,18 @@
                       <option value="BSEntrep">BS in Entrepreneurship (Microfinance)</option>
                       <option value="BSTM">BS in Tourism Management (BSTM)</option>
                     </optgroup>
-                    <optgroup label="Senior High School Strands (DepEd)">
+                    <optgroup label="Senior High School Strands (SHS)">
                       <option value="SHS-ABM">SHS - ABM (Accountancy, Business &amp; Management)</option>
                       <option value="SHS-HUMSS">SHS - HUMSS (Humanities &amp; Social Sciences)</option>
                       <option value="SHS-STEM">SHS - STEM (Science, Tech, Engineering &amp; Math)</option>
                       <option value="SHS-GAS">SHS - GAS (General Academic Strand)</option>
                       <option value="SHS-TVL">SHS - TVL (ICT / HE-Cookery / HE-Tourism)</option>
+                    </optgroup>
+                    <optgroup label="Junior High School (JHS)">
+                      <option value="JHS-Grade 7">JHS - Grade 7</option>
+                      <option value="JHS-Grade 8">JHS - Grade 8</option>
+                      <option value="JHS-Grade 9">JHS - Grade 9</option>
+                      <option value="JHS-Grade 10">JHS - Grade 10</option>
                     </optgroup>
                     <optgroup label="TESDA Accredited">
                       <option value="TESDA-MF">Microfinance Technology NC II</option>
@@ -287,12 +338,16 @@
                   <label for="cmdi_year_level">Year / Grade Level *</label>
                   <select id="cmdi_year_level">
                     <option value="">-- Select Level --</option>
-                    <option value="1st Year">1st Year</option>
-                    <option value="2nd Year">2nd Year</option>
-                    <option value="3rd Year">3rd Year</option>
-                    <option value="4th Year">4th Year</option>
+                    <option value="1st Year">1st Year (College)</option>
+                    <option value="2nd Year">2nd Year (College)</option>
+                    <option value="3rd Year">3rd Year (College)</option>
+                    <option value="4th Year">4th Year (College)</option>
                     <option value="Grade 11">Grade 11 (SHS)</option>
                     <option value="Grade 12">Grade 12 (SHS)</option>
+                    <option value="Grade 7">Grade 7 (JHS)</option>
+                    <option value="Grade 8">Grade 8 (JHS)</option>
+                    <option value="Grade 9">Grade 9 (JHS)</option>
+                    <option value="Grade 10">Grade 10 (JHS)</option>
                     <option value="TESDA Trainee">TESDA Trainee</option>
                   </select>
                   <small class="field-error" id="err-cmdi_year_level"></small>
@@ -337,7 +392,7 @@
                     <option value="Form 138 / Report Card">Form 138 / Report Card</option>
                     <option value="Signed Clearance / Grade Evaluation">Signed Clearance / Grade Evaluation</option>
                     <option value="Transcript of Records (TOR) / Honorable Dismissal">Transcript of Records (TOR) / Honorable Dismissal</option>
-                    <option value="Course Shifting Form & Endorsement">Course Shifting Form &amp; Endorsement</option>
+                    <option value="Course Shifting Form &amp; Endorsement">Course Shifting Form &amp; Endorsement</option>
                     <option value="Validated School ID / Good Moral">Validated School ID / Good Moral</option>
                   </select>
                 </div>
@@ -453,6 +508,48 @@
       </div>
     </section>
 
+    <!-- SORTED STUDENTS DIRECTORY (COLLEGE PROGRAMS / SHS / JHS) -->
+    <section id="tab-sorted" class="tab-panel">
+      <div class="card highlight-card">
+        <div class="card-header wrap-header">
+          <div>
+            <h2>Sorted Students Directory (Programs / SHS / JHS)</h2>
+            <p class="subtext">Sorted via custom <strong>Merge Sort (O(n log n))</strong> • Grouped by Education Level &amp; Program/Strand</p>
+          </div>
+          <div class="btn-group">
+            <span class="pill pill-blue" id="sorted-total-badge">0 Students</span>
+            {% if is_staff %}
+            <button type="button" id="seed-demo-students-btn" class="btn btn-outline btn-sm">+ Load Sample Students</button>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="level-pill-row" id="sorted-level-pills">
+          <button type="button" class="level-pill active" data-level="ALL">All Levels</button>
+          <button type="button" class="level-pill" data-level="College">College</button>
+          <button type="button" class="level-pill" data-level="SHS">SHS</button>
+          <button type="button" class="level-pill" data-level="JHS">JHS</button>
+          <button type="button" class="level-pill" data-level="TESDA">TESDA</button>
+        </div>
+
+        <div class="search-controls mt-12">
+          <input type="text" id="sorted-search-input" placeholder="Search student name, ID, queue #, or program..." />
+          <select id="sorted-program-filter">
+            <option value="ALL">All Programs / Strands</option>
+          </select>
+          <select id="sorted-order-select">
+            <option value="asc">Sort: Name A → Z</option>
+            <option value="desc">Sort: Name Z → A</option>
+            <option value="queue">Sort: Queue #</option>
+          </select>
+        </div>
+
+        <div id="sorted-directory-container" class="mt-16">
+          <div class="empty-cell">Loading sorted students...</div>
+        </div>
+      </div>
+    </section>
+
     {% if is_staff %}
     <!-- STAFF COUNTER & RECORDS (Registrar + Admin) -->
     <section id="tab-registrar" class="tab-panel active">
@@ -535,6 +632,7 @@
             </select>
             <select id="sort-by">
               <option value="arrival_seq">Sort: Arrival Order</option>
+              <option value="program">Sort: Program / SHS / JHS</option>
               <option value="queue_number">Sort: Queue Number</option>
               <option value="created_at">Sort: Date Submitted</option>
               <option value="transaction_type">Sort: Service Type</option>
@@ -669,17 +767,44 @@
     {% endif %}
   </main>
 
-  <!-- IN-SYSTEM ADMIN / STAFF LOGIN MODAL -->
+  <!-- GCASH-STYLE STICKY MOBILE BOTTOM NAV -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    {% if is_staff %}
+    <button type="button" class="mnav-btn active js-mobile-nav" data-tab="registrar"><span>📋</span><small>Counter</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="monitor"><span>📺</span><small>Board</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Students</small></button>
+    {% if is_admin %}
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="admin"><span>👥</span><small>Accounts</small></button>
+    {% else %}
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="benchmark"><span>⚡</span><small>Speed</small></button>
+    {% endif %}
+    {% else %}
+    <button type="button" class="mnav-btn active js-mobile-nav" data-tab="kiosk"><span>🎫</span><small>Queue</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="monitor"><span>📺</span><small>Board</small></button>
+    <button type="button" class="mnav-btn js-mobile-nav" data-tab="sorted"><span>🎓</span><small>Students</small></button>
+    <button type="button" class="mnav-btn" id="mnav-staff-btn"><span>🔐</span><small>Demo/Staff</small></button>
+    {% endif %}
+  </nav>
+
+  <!-- IN-SYSTEM ADMIN / STAFF / DEMO LOGIN MODAL -->
   <div id="staff-login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
     <div class="modal-card" style="max-width: 460px;">
       <div class="modal-header">
         <div>
-          <h2 id="staff-modal-title">Admin &amp; Registrar Login</h2>
-          <p class="subtext">Authorized personnel portal</p>
+          <h2 id="staff-modal-title">Admin, Registrar &amp; Demo Switcher</h2>
+          <p class="subtext">1-tap demo switch or authorized personnel login</p>
         </div>
         <button type="button" id="close-staff-login-btn" class="btn btn-secondary btn-sm">✕ Close</button>
       </div>
       <div class="modal-body">
+        <div class="demo-account-box mb-16">
+          <div style="font-weight:700;margin-bottom:6px;">⚡ 1-Tap Demo Switcher</div>
+          <div class="demo-btn-grid">
+            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="student">👨‍🎓 Student</button>
+            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="registrar">📋 Registrar</button>
+            <button type="button" class="btn btn-outline btn-sm js-modal-demo" data-role="admin">🛡️ Admin</button>
+          </div>
+        </div>
         <div id="staff-login-error" class="auth-alert hidden"></div>
         <form id="staff-login-form" class="form-stack" novalidate>
           <div class="form-group">
