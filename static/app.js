@@ -1,4 +1,4 @@
-/* app.js - Frontend Controller for EnrollEase (Desktop + GCash Mobile + Sorted Students) */
+/* app.js - Frontend Controller for EnrollEase (Code-Based Claim Pass + Mon-Sat + Cashier P500 + 200 NPCs) */
 
 window.addEventListener("load", () => {
   const splash = document.getElementById("splash-screen");
@@ -14,7 +14,7 @@ function navigateWithFade(url) {
 
 // Click Ripple Animation
 document.addEventListener("pointerdown", (e) => {
-  const target = e.target.closest(".btn, .tab-btn, .btn-logout, .gcash-quick-btn, .mnav-btn, .level-pill");
+  const target = e.target.closest(".btn, .tab-btn, .btn-logout, .gcash-quick-btn, .mnav-btn, .level-pill, .pickup-day-pill");
   if (!target || target.disabled) return;
   const rect = target.getBoundingClientRect();
   const size = Math.max(rect.width, rect.height);
@@ -60,11 +60,11 @@ function showToast(message, isError = false) {
   toastTimer = setTimeout(() => toast.classList.remove("show"), 4500);
 }
 
-function statusPill(status) {
-  if (status === "Waiting") return `<span class="pill pill-blue">Waiting</span>`;
-  if (status === "Currently Being Served") return `<span class="pill pill-amber">Currently Being Served</span>`;
+function statusPill(status, pickupClaimed = false) {
+  if (pickupClaimed) return `<span class="pill pill-green">Claimed ✓</span>`;
+  if (status === "Waiting") return `<span class="pill pill-blue">Pending Review</span>`;
   if (status === "Needs Follow-Up") return `<span class="pill pill-red">Needs Follow-Up</span>`;
-  if (status === "Completed") return `<span class="pill pill-green">Completed</span>`;
+  if (status === "Completed") return `<span class="pill pill-green">Verified / Ready</span>`;
   return `<span class="pill pill-red">Cancelled</span>`;
 }
 
@@ -72,15 +72,21 @@ function priorityPill(level) {
   const lvl = Number(level);
   if (lvl === 1) return `<span class="pill pill-red">P1: PWD/Senior/Pregnant</span>`;
   if (lvl === 2) return `<span class="pill pill-amber">P2: Graduating/Urgent</span>`;
-  return `<span class="pill pill-blue">P3: Regular (FIFO)</span>`;
+  return `<span class="pill pill-blue">P3: Regular</span>`;
+}
+
+function formatPeso(val) {
+  const num = Number(val || 0);
+  return `PHP ${num.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 // =========================================================================
-// IN-SYSTEM ADMIN / STAFF / DEMO LOGIN MODAL
+// RESTRICTED ADMIN / REGISTRAR PIN MODAL (OPENED NEXT TO ABOUT IN FOOTER)
 // =========================================================================
 function openStaffLoginModal() {
   const modal = document.getElementById("staff-login-modal");
   const errBox = document.getElementById("staff-login-error");
+  const pinInput = document.getElementById("staff-access-code");
   if (errBox) {
     errBox.textContent = "";
     errBox.classList.add("hidden");
@@ -88,6 +94,7 @@ function openStaffLoginModal() {
   if (modal) {
     modal.classList.remove("hidden");
     modal.style.display = "flex";
+    if (pinInput) pinInput.focus();
   }
 }
 
@@ -99,36 +106,11 @@ function closeStaffLoginModal() {
   }
 }
 
-["open-staff-login-btn", "mobile-staff-btn", "mnav-staff-btn"].forEach((id) => {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener("click", openStaffLoginModal);
-});
+const openStaffBtn = document.getElementById("open-staff-login-btn");
+if (openStaffBtn) openStaffBtn.addEventListener("click", openStaffLoginModal);
 
 const closeStaffBtn = document.getElementById("close-staff-login-btn");
 if (closeStaffBtn) closeStaffBtn.addEventListener("click", closeStaffLoginModal);
-
-document.querySelectorAll(".js-modal-demo").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    try {
-      const res = await fetch("/auth/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: btn.dataset.role }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok) {
-        showToast(data.error || "Demo switch failed.", true);
-        btn.disabled = false;
-        return;
-      }
-      navigateWithFade(data.redirect || "/");
-    } catch {
-      showToast("Network error switching demo account.", true);
-      btn.disabled = false;
-    }
-  });
-});
 
 const toggleStaffCodeBtn = document.getElementById("toggle-staff-code-btn");
 const staffAccessCodeInput = document.getElementById("staff-access-code");
@@ -156,7 +138,7 @@ if (staffLoginForm) {
 
     if (!accessCode && (!email || !password)) {
       if (errBox) {
-        errBox.textContent = "Please enter an access code OR staff email and password.";
+        errBox.textContent = "Please enter the authorized PIN code or staff email and password.";
         errBox.classList.remove("hidden");
       }
       return;
@@ -171,7 +153,7 @@ if (staffLoginForm) {
       const data = await safeJson(res);
       if (!res.ok) {
         if (errBox) {
-          errBox.textContent = data.error || "Staff login failed.";
+          errBox.textContent = data.error || "Authentication failed.";
           errBox.classList.remove("hidden");
         }
         return;
@@ -187,7 +169,7 @@ if (staffLoginForm) {
 }
 
 // =========================================================================
-// STRICT VALIDATORS (NO NUMBERS IN NAMES + OPTIONAL STUDENT ID)
+// STRICT VALIDATORS (100% ENGLISH, MAX PHP 500 INITIAL PAYMENT)
 // =========================================================================
 function setFieldError(inputId, errId, msg) {
   const input = document.getElementById(inputId);
@@ -215,7 +197,7 @@ function validateHumanName(val, label = "Name") {
 function validateStudentId(val, isRequired = false) {
   const s = String(val || "").trim();
   if (!s) return isRequired ? "Student ID is required." : "";
-  if (s.length < 4 || s.length > 20) return "Student ID must be 4–20 characters (e.g., 2025-00410).";
+  if (s.length < 4 || s.length > 20) return "Student ID must be 4-20 characters (e.g., 2025-00410).";
   if (!/^[A-Za-z0-9-]+$/.test(s)) return "Only letters, numbers, and hyphens (-) are allowed.";
   if ((s.match(/\d/g) || []).length < 4) return "Student ID must include at least 4 digits (e.g., 2025-00410).";
   return "";
@@ -295,7 +277,8 @@ if (mobileInput) {
   ["cmdi_prev_program", "err-cmdi_prev_program"],
   ["cmdi_program", "err-cmdi_program"],
   ["cmdi_year_level", "err-cmdi_year_level"],
-  ["cmdi_doc_photo", "err-cmdi_doc_photo"],
+  ["cmdi_amount_paid", "err-cmdi_amount_paid"],
+  ["cmdi_or_number", "err-cmdi_or_number"],
   ["notes", "err-notes"],
 ].forEach(([inId, errId]) => {
   const el = document.getElementById(inId);
@@ -312,7 +295,45 @@ if (concernSelect) {
 }
 
 // =========================================================================
-// CMDI REQUIREMENTS & STRUCTURED NOTES PARSER
+// CASHIER & SCHOLARSHIP UI CONTROLS (MAX PHP 500 INITIAL PAYMENT)
+// =========================================================================
+function updateCashierControls() {
+  const scholEl = document.getElementById("cmdi_scholarship");
+  const modeEl = document.getElementById("cmdi_payment_mode");
+  const fieldsWrap = document.getElementById("cmdi-payment-fields");
+  const noteEl = document.getElementById("cmdi-scholarship-note");
+  const amtEl = document.getElementById("cmdi_amount_paid");
+  if (!scholEl || !modeEl || !fieldsWrap) return;
+
+  const isFullScholar = scholEl.value === "Full Scholar / DepEd Voucher";
+  if (isFullScholar) {
+    modeEl.disabled = true;
+    fieldsWrap.classList.add("hidden");
+    if (amtEl) amtEl.value = "0";
+    if (noteEl) {
+      noteEl.textContent = "Full Scholar / DepEd Voucher selected: Tuition and initial enrollment downpayment are covered upon voucher/scholarship verification.";
+    }
+    return;
+  }
+
+  modeEl.disabled = false;
+  const showPaidFields = modeEl.value === "paid";
+  fieldsWrap.classList.toggle("hidden", !showPaidFields);
+  if (noteEl) {
+    noteEl.textContent = scholEl.value === "Half Scholar (50%)"
+      ? "Half Scholar (50% tuition discount): Initial enrollment payment is up to PHP 500.00 maximum upon enrollment."
+      : "Regular Student (Not Scholar): Initial enrollment payment is up to PHP 500.00 maximum upon enrollment.";
+  }
+}
+
+const cmdiScholarEl = document.getElementById("cmdi_scholarship");
+const cmdiPayModeEl = document.getElementById("cmdi_payment_mode");
+if (cmdiScholarEl) cmdiScholarEl.addEventListener("change", updateCashierControls);
+if (cmdiPayModeEl) cmdiPayModeEl.addEventListener("change", updateCashierControls);
+updateCashierControls();
+
+// =========================================================================
+// CMDI PHYSICAL REQUIREMENTS & STRUCTURED NOTES PARSER
 // =========================================================================
 const CMDI_REQUIREMENTS = {
   "Continuing": [
@@ -359,8 +380,6 @@ function parseEnrollmentNotes(notesStr) {
     docs: [],
     missingDocs: [],
     concern: "",
-    docLabel: "",
-    photoUrl: "",
     extraNotes: "",
     raw,
   };
@@ -383,18 +402,11 @@ function parseEnrollmentNotes(notesStr) {
       else if (key === "Docs") parsed.docs = val.split(";").map((s) => s.trim()).filter(Boolean);
       else if (key === "MissingDocs") parsed.missingDocs = val.split(";").map((s) => s.trim()).filter(Boolean);
       else if (key === "Concern") parsed.concern = val;
-      else if (key === "DocLabel") parsed.docLabel = val;
-      else if (key === "Photo") parsed.photoUrl = val;
       else if (key === "Notes") parsed.extraNotes = val;
     });
     return parsed;
   }
 
-  const courseMatch = raw.match(/\|\s*([A-Z0-9\-\>\s:]+)\s*\(([^)]+)\)/i);
-  if (courseMatch) {
-    parsed.course = courseMatch[1].trim();
-    parsed.yearLevel = courseMatch[2].trim();
-  }
   return parsed;
 }
 
@@ -412,7 +424,7 @@ function getAllReqsForRecord(r, info) {
 }
 
 // =========================================================================
-// CHECK INFO & ADMIN REQUIREMENT VERIFICATION MODAL
+// CHECK INFO, CASHIER & ZERO-TYPING AUTO-GMAIL VERIFICATION MODAL
 // =========================================================================
 function ensureCheckInfoModal() {
   let modal = document.getElementById("check-info-modal");
@@ -424,16 +436,56 @@ function ensureCheckInfoModal() {
       <div class="modal-card">
         <div class="modal-header">
           <div>
-            <h2 id="check-info-title">Student Transaction &amp; Enrollment Info</h2>
-            <p class="subtext" id="check-info-subtitle">Detailed verification record</p>
+            <h2 id="check-info-title">Student Verification, Cashier &amp; Schedule</h2>
+            <p class="subtext" id="check-info-subtitle">Complete student verification record</p>
           </div>
-          <button type="button" id="close-check-info-btn" class="btn btn-secondary btn-sm">✕ Close</button>
+          <button type="button" id="close-check-info-btn" class="btn btn-secondary btn-sm">Close</button>
         </div>
         <div id="check-info-body" class="modal-body"></div>
       </div>`;
     document.body.appendChild(modal);
   }
   return modal;
+}
+
+function updateAutoEmailPreview(r) {
+  const previewBox = document.getElementById("admin-auto-preview");
+  if (!previewBox || !r) return;
+
+  const cbs = Array.from(document.querySelectorAll(".js-admin-req-cb"));
+  const missingDocs = cbs.filter((c) => !c.checked).map((c) => c.value);
+  const cashierVerified = Boolean(document.getElementById("adm-cashier-verified")?.checked);
+  const amountPaid = Number(document.getElementById("adm-amount-paid")?.value || 0);
+  const pickupDay = document.getElementById("adm-pickup-day")?.value || r.pickup_day || "Monday";
+  const pickupTime = document.getElementById("adm-pickup-time")?.value || r.pickup_time || "8:00 AM - 12:00 PM";
+  const deadline = document.getElementById("adm-catchup-deadline")?.value || r.catchup_deadline || "Next Saturday";
+  const pickupItems = document.getElementById("adm-pickup-items")?.value || r.pickup_items || "Certificate of Registration (COR)";
+
+  const isComplete = missingDocs.length === 0 && cashierVerified;
+  const cashierTxt = cashierVerified
+    ? (r.scholarship_type === "Full Scholar / DepEd Voucher"
+        ? "Verified (Full Scholar / DepEd Voucher)"
+        : `Verified (${formatPeso(amountPaid)})`)
+    : "Pending Cashier verification (Max PHP 500.00 initial payment)";
+
+  if (isComplete) {
+    previewBox.innerHTML = `
+      <strong>Auto-Generated Email Preview (Complete &amp; Ready):</strong><br/>
+      "Hello ${escapeHtml(r.student_name)}, your ${escapeHtml(r.transaction_type)} (${escapeHtml(r.queue_number)}) is verified!
+      Cashier: ${escapeHtml(cashierTxt)}. Please visit the CMDI Registrar on <strong>${escapeHtml(pickupDay)} (${escapeHtml(pickupTime)})</strong>
+      and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong> to claim: <strong>${escapeHtml(pickupItems)}</strong>."
+    `;
+  } else {
+    const missingLine = missingDocs.length > 0
+      ? `Remaining missing requirement(s): <strong>${escapeHtml(missingDocs.join(", "))}</strong>.`
+      : "All listed documents checked.";
+    previewBox.innerHTML = `
+      <strong>Auto-Generated Email Preview (Follow-Up / Catch-Up Notice):</strong><br/>
+      "Hello ${escapeHtml(r.student_name)}, your ${escapeHtml(r.transaction_type)} (${escapeHtml(r.queue_number)}) requires follow-up.
+      ${missingLine} Cashier: ${escapeHtml(cashierTxt)}.
+      Please submit remaining items on or before <strong>${escapeHtml(deadline)}</strong> (Mon–Sat, 8:00 AM – 5:00 PM)."
+    `;
+  }
 }
 
 function openCheckInfoModal(refNumber) {
@@ -451,82 +503,49 @@ function openCheckInfoModal(refNumber) {
     return;
   }
 
-  if (subtitle) subtitle.textContent = `${r.queue_number} • Reference: ${r.reference_number}`;
+  if (subtitle) subtitle.textContent = `Claim Code: ${r.queue_number} • Reference: ${r.reference_number}`;
 
   const info = parseEnrollmentNotes(r.notes);
   const allReqs = getAllReqsForRecord(r, info);
   const verifiedSet = new Set(Array.isArray(r.verified_docs) && r.verified_docs.length > 0 ? r.verified_docs : info.docs);
   const missingSet = new Set(Array.isArray(r.missing_docs) ? r.missing_docs : info.missingDocs);
-  const followupPhotos = Array.isArray(r.followup_photos) ? r.followup_photos : [];
-  const isCompleted = r.status === "Completed";
   const isCancelled = r.status === "Cancelled";
 
-  let enrollmentHtml = "";
-  if (info.isStructured) {
-    enrollmentHtml = `
+  const daysList = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const dayOptions = daysList
+    .map((d) => `<option value="${d}" ${(r.pickup_day || "Monday") === d ? "selected" : ""}>${d}</option>`)
+    .join("");
+  const timeOptions = ["8:00 AM - 12:00 PM", "1:00 PM - 5:00 PM"]
+    .map((t) => `<option value="${t}" ${(r.pickup_time || "8:00 AM - 12:00 PM") === t ? "selected" : ""}>${t}</option>`)
+    .join("");
+
+  const enrollmentHtml = info.isStructured
+    ? `
       ${
         info.concern
           ? `<div class="info-section-box mt-12" style="border-color: #fcd34d; background: var(--amber-bg);">
-               <h4 style="color: #92400e;">💬 Student Concern Reported</h4>
+               <h4 style="color: #92400e;">Student Concern Reported</h4>
                <p class="mt-4"><strong>${escapeHtml(info.concern)}</strong></p>
                ${info.extraNotes ? `<p class="mt-4">${escapeHtml(info.extraNotes)}</p>` : ""}
              </div>`
           : ""
       }
-
-      ${
-        info.campus || info.course
-          ? `<div class="info-section-box mt-12">
-               <h4>CMDI Enrollment &amp; Course Information</h4>
-               <div class="info-kv-grid mt-12">
-                 <div class="info-kv"><span>CMDI Campus</span><strong>${escapeHtml(info.campus || "—")}</strong></div>
-                 <div class="info-kv"><span>Student Type</span><strong>${escapeHtml(info.studentType || "—")}</strong></div>
-                 <div class="info-kv"><span>Course / Program</span><strong>${escapeHtml(info.course || "—")}</strong></div>
-                 <div class="info-kv"><span>Year / Grade Level</span><strong>${escapeHtml(info.yearLevel || "—")}</strong></div>
-                 <div class="info-kv"><span>Contact &amp; Guardian</span><strong>${escapeHtml(info.contact || "—")}</strong></div>
-                 <div class="info-kv"><span>Scholar / Voucher</span><strong>${escapeHtml(info.scholar || "No")}</strong></div>
-               </div>
-             </div>`
-          : ""
-      }
-
-      ${
-        info.photoUrl
-          ? `<div class="info-section-box mt-12">
-               <h4>Initial Uploaded Photo ${info.docLabel ? `(${escapeHtml(info.docLabel)})` : ""}</h4>
-               <div class="modal-photo-wrap mt-12">
-                 <img src="${escapeHtml(info.photoUrl)}" alt="Uploaded Requirement Document" class="modal-doc-img" />
-                 <div class="mt-12"><a href="${escapeHtml(info.photoUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Full Size Image</a></div>
-               </div>
-             </div>`
-          : ""
-      }`;
-  } else {
-    enrollmentHtml = `
+      <div class="info-section-box mt-12">
+        <h4>CMDI Enrollment &amp; Contact Information</h4>
+        <div class="info-kv-grid mt-12">
+          <div class="info-kv"><span>CMDI Campus</span><strong>${escapeHtml(info.campus || "—")}</strong></div>
+          <div class="info-kv"><span>Student Type</span><strong>${escapeHtml(info.studentType || "—")}</strong></div>
+          <div class="info-kv"><span>Course / Program</span><strong>${escapeHtml(info.course || r.program || "—")}</strong></div>
+          <div class="info-kv"><span>Year / Grade Level</span><strong>${escapeHtml(info.yearLevel || "—")}</strong></div>
+          <div class="info-kv"><span>Contact &amp; Guardian</span><strong>${escapeHtml(info.contact || "—")}</strong></div>
+          <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type || info.scholar || "Not Scholar")}</strong></div>
+        </div>
+      </div>`
+    : `
       <div class="info-section-box mt-12">
         <h4>Transaction Notes / Details</h4>
         <p class="mt-12">${r.notes ? escapeHtml(r.notes) : `<span class="subtext">No additional details provided.</span>`}</p>
       </div>`;
-  }
-
-  const followupPhotosHtml =
-    followupPhotos.length > 0
-      ? `<div class="info-section-box mt-12" style="border-color: #93c5fd; background: var(--sky);">
-           <h4>📎 Follow-Up Photos Uploaded by Student (${followupPhotos.length})</h4>
-           <div class="followup-gallery mt-12">
-             ${followupPhotos
-               .map(
-                 (p) => `
-               <div class="modal-photo-wrap">
-                 <div style="font-size:0.82rem;font-weight:700;margin-bottom:6px;">${escapeHtml(p.label)} <span class="subtext">(${escapeHtml(p.uploaded_at || "")})</span></div>
-                 <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.label)}" class="modal-doc-img" style="max-height:220px;" />
-                 <div class="mt-12"><a href="${escapeHtml(p.url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Full Size</a></div>
-               </div>`
-               )
-               .join("")}
-           </div>
-         </div>`
-      : "";
 
   const checklistHtml =
     allReqs.length > 0
@@ -538,38 +557,87 @@ function openCheckInfoModal(refNumber) {
                return `
                <label class="checklist-item">
                  <input type="checkbox" class="js-admin-req-cb" value="${escapeHtml(req)}" id="adm-req-${idx}" ${isChecked ? "checked" : ""} />
-                 <span>${escapeHtml(req)} ${isMissing ? `<span class="pill pill-red" style="margin-left:6px;">Previously Missing</span>` : ""}</span>
+                 <span>${escapeHtml(req)} ${isMissing ? `<span class="pill pill-red" style="margin-left:6px;">Missing</span>` : ""}</span>
                </label>`;
              })
              .join("")}
          </div>`
-      : `<p class="subtext mt-12">Check/uncheck any requirements or enter remarks below to notify the student's Gmail.</p>`;
+      : `<p class="subtext mt-12">No physical requirement checklist attached to this service type.</p>`;
 
   const adminVerifyHtml =
     !isCancelled
       ? `<div class="info-section-box mt-12" style="border-color: var(--orange-bright); background: #fffaf5;">
-           <h4>Registrar Verification &amp; Gmail Notification</h4>
-           <p class="subtext">Check all <strong>completed/verified</strong> requirements. Unchecked items will be marked as <strong>Missing / Follow-Up</strong> and emailed to <code>${escapeHtml(r.followup_email || "student")}</code>.</p>
-           ${checklistHtml}
-           <div class="form-group mt-12">
-             <label for="admin-verify-remarks">Registrar Remarks / Follow-Up Instructions</label>
-             <textarea id="admin-verify-remarks" rows="2" placeholder="e.g., Please bring or upload your original Form 138 before Friday...">${escapeHtml(r.admin_remarks || "")}</textarea>
+           <h4>Cashier Payment, Physical Checklist &amp; Zero-Typing Gmail Notification</h4>
+           <p class="subtext">Simply check/uncheck verified items and Cashier payment below. The system automatically composes the Gmail update for <code>${escapeHtml(r.followup_email || "student")}</code>.</p>
+
+           <div class="info-section-box mt-12" style="background:#fff;">
+             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+               <strong>Cashier Initial Payment Verification (Max PHP 500.00)</strong>
+               <span class="pill ${r.cashier_verified ? "pill-green" : "pill-amber"}">${escapeHtml(r.scholarship_type || "Not Scholar")}</span>
+             </div>
+             <div class="grid-2 mt-12">
+               <div class="form-group">
+                 <label for="adm-amount-paid">Initial Amount Paid (PHP 0 – 500)</label>
+                 <input type="number" id="adm-amount-paid" min="0" max="500" step="1" value="${escapeHtml(Number(r.amount_paid || 0))}" />
+               </div>
+               <div class="form-group">
+                 <label for="adm-or-number">Official Receipt (OR) Number</label>
+                 <input type="text" id="adm-or-number" value="${escapeHtml(r.or_number || "")}" placeholder="e.g., OR-51234" />
+               </div>
+             </div>
+             <label class="consent-check mt-12">
+               <input type="checkbox" id="adm-cashier-verified" ${r.cashier_verified ? "checked" : ""} />
+               <span><strong>Cashier Payment Verified</strong> (Check if initial payment or full scholarship/voucher is cleared)</span>
+             </label>
            </div>
+
+           <div class="grid-2 mt-12">
+             <div class="form-group">
+               <label for="adm-pickup-day">Assigned Campus Day (Mon–Sat)</label>
+               <select id="adm-pickup-day">${dayOptions}</select>
+             </div>
+             <div class="form-group">
+               <label for="adm-pickup-time">Time Window (8AM–5PM)</label>
+               <select id="adm-pickup-time">${timeOptions}</select>
+             </div>
+           </div>
+
+           <div class="grid-2 mt-12">
+             <div class="form-group">
+               <label for="adm-pickup-items">Documents to Release</label>
+               <input type="text" id="adm-pickup-items" value="${escapeHtml(r.pickup_items || "Certificate of Registration (COR) & Validated School ID")}" />
+             </div>
+             <div class="form-group">
+               <label for="adm-catchup-deadline">Catch-Up Deadline (if missing items)</label>
+               <input type="date" id="adm-catchup-deadline" value="${escapeHtml(r.catchup_deadline || "")}" />
+             </div>
+           </div>
+
+           ${checklistHtml}
+
+           <div id="admin-auto-preview" class="auto-preview-box mt-12"></div>
+
+           <div class="form-group mt-12">
+             <label for="admin-verify-remarks">Optional Extra Note (Leave blank to use 100% auto-generated message)</label>
+             <input type="text" id="admin-verify-remarks" placeholder="Optional additional note..." />
+           </div>
+
            <div class="btn-group mt-12">
              <button type="button" class="btn btn-secondary btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="follow_up" style="background: var(--amber-bg); color: #92400e; border: 1px solid #f59e0b;">
-               ⚠ Save Missing Docs &amp; Notify Gmail
+               Send Follow-Up List to Gmail
              </button>
              <button type="button" class="btn btn-success btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="complete">
-               ✓ Confirm Complete &amp; Notify Gmail
+               Confirm Complete &amp; Notify Gmail
+             </button>
+             <button type="button" class="btn btn-primary btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="complete" data-next="1">
+               Approve &amp; Next Student →
+             </button>
+             <button type="button" class="btn btn-outline btn-sm js-toggle-claim-btn" data-ref="${escapeHtml(r.reference_number)}" data-claimed="${r.pickup_claimed ? "0" : "1"}">
+               ${r.pickup_claimed ? "Unmark Claimed" : "Mark COR Claimed ✓"}
              </button>
              ${
-               r.status === "Needs Follow-Up"
-                 ? `<button type="button" class="btn btn-outline btn-sm js-admin-verify-btn" data-ref="${escapeHtml(r.reference_number)}" data-action="waiting">Return to Waiting Queue</button>`
-                 : ""
-             }
-             ${
-               !isCompleted
-                 ? `<button type="button" class="btn btn-danger btn-sm js-modal-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Cancelled">Cancel Request</button>`
+               r.status !== "Completed"
+                 ? `<button type="button" class="btn btn-danger btn-sm js-modal-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Cancelled">Cancel</button>`
                  : ""
              }
            </div>
@@ -579,22 +647,28 @@ function openCheckInfoModal(refNumber) {
   body.innerHTML = `
     <div class="info-section-box">
       <div class="info-kv-grid">
-        <div class="info-kv"><span>Queue Number</span><strong>${escapeHtml(r.queue_number)}</strong></div>
+        <div class="info-kv"><span>Claim Code</span><strong>${escapeHtml(r.queue_number)}</strong></div>
         <div class="info-kv"><span>Reference Code</span><code>${escapeHtml(r.reference_number)}</code></div>
         <div class="info-kv"><span>Student Name</span><strong>${escapeHtml(r.student_name)}</strong></div>
         <div class="info-kv"><span>Student ID</span><strong>${escapeHtml(r.student_id)}</strong></div>
         <div class="info-kv"><span>Level / Program</span><strong>${escapeHtml(r.education_level || "—")} • ${escapeHtml(r.program || "—")}</strong></div>
-        <div class="info-kv"><span>Follow-Up Gmail</span><strong>${escapeHtml(r.followup_email || "—")}</strong></div>
+        <div class="info-kv"><span>Gmail</span><strong>${escapeHtml(r.followup_email || "—")}</strong></div>
         <div class="info-kv"><span>Service Type</span><strong>${escapeHtml(r.transaction_type)}</strong></div>
-        <div class="info-kv"><span>Counter Window</span><strong>${escapeHtml(r.window_name || "Not Assigned")}</strong></div>
-        <div class="info-kv"><span>Priority Lane</span><div>${priorityPill(r.priority_level)}</div></div>
-        <div class="info-kv"><span>Current Status</span><div>${statusPill(r.status)}</div></div>
+        <div class="info-kv"><span>Campus Date</span><strong>${escapeHtml(r.pickup_day ? `${r.pickup_day}, ${r.pickup_date}` : "Not Scheduled")}</strong></div>
+        <div class="info-kv"><span>Priority</span><div>${priorityPill(r.priority_level)}</div></div>
+        <div class="info-kv"><span>Status</span><div>${statusPill(r.status, r.pickup_claimed)}</div></div>
       </div>
     </div>
     ${enrollmentHtml}
-    ${followupPhotosHtml}
     ${adminVerifyHtml}
   `;
+
+  updateAutoEmailPreview(r);
+  body.querySelectorAll(".js-admin-req-cb, #adm-cashier-verified, #adm-amount-paid, #adm-pickup-day, #adm-pickup-time, #adm-catchup-deadline, #adm-pickup-items")
+    .forEach((el) => {
+      el.addEventListener("change", () => updateAutoEmailPreview(r));
+      el.addEventListener("input", () => updateAutoEmailPreview(r));
+    });
 
   modal.classList.remove("hidden");
   modal.style.display = "flex";
@@ -618,7 +692,7 @@ document.addEventListener("click", (e) => {
 });
 
 // =========================================================================
-// STUDENT ENROLLMENT TRACKER (LOCKED VIEW + FOLLOW-UP UPLOAD)
+// STUDENT DIGITAL CLAIM PASS & SCHEDULE TRACKER
 // =========================================================================
 let currentTrackerRef = null;
 
@@ -626,6 +700,7 @@ function renderStudentEnrollmentTracker(data) {
   const trackerSection = document.getElementById("my-enrollment-section");
   const kioskGrid = document.getElementById("kiosk-request-grid");
   const txSelect = document.getElementById("transaction_type");
+  const mobileHeroEl = document.getElementById("mobile-hero-status");
   if (!trackerSection) return;
 
   const hasLocked = Boolean(data.has_locked_enrollment && data.my_enrollment);
@@ -635,6 +710,7 @@ function renderStudentEnrollmentTracker(data) {
   if (!hasLocked) {
     trackerSection.classList.add("hidden");
     if (kioskGrid) kioskGrid.classList.remove("hidden");
+    if (mobileHeroEl) mobileHeroEl.textContent = "Pre-Enrollment Open";
     if (txSelect) {
       const enrOpt = Array.from(txSelect.options).find((o) => o.value === "Enrollment Assistance");
       if (enrOpt) {
@@ -651,11 +727,17 @@ function renderStudentEnrollmentTracker(data) {
     kioskGrid.classList.add("hidden");
   }
 
+  if (mobileHeroEl) {
+    mobileHeroEl.textContent = r.pickup_day
+      ? `${r.queue_number} • ${r.pickup_day} (${r.pickup_date})`
+      : r.queue_number;
+  }
+
   if (txSelect) {
     const enrOpt = Array.from(txSelect.options).find((o) => o.value === "Enrollment Assistance");
     if (enrOpt) {
       enrOpt.disabled = true;
-      enrOpt.textContent = "Enrollment Assistance (Already Enrolled / Locked)";
+      enrOpt.textContent = "Enrollment Assistance (Already Submitted)";
     }
     if (txSelect.value === "Enrollment Assistance") {
       const nextOpt = Array.from(txSelect.options).find((o) => !o.disabled);
@@ -671,67 +753,99 @@ function renderStudentEnrollmentTracker(data) {
   const statusEl = document.getElementById("tracker-status-pill");
   const qEl = document.getElementById("tracker-q-num");
   const refEl = document.getElementById("tracker-ref-num");
-  const waitWrap = document.getElementById("tracker-wait-badge-wrap");
+  const schedBadgeWrap = document.getElementById("tracker-schedule-badge-wrap");
   const verifyEl = document.getElementById("tracker-verify-code");
   const barcodeEl = document.getElementById("tracker-barcode");
   const metaGrid = document.getElementById("tracker-meta-grid");
   const turnAlert = document.getElementById("tracker-turn-alert");
+  const schedCard = document.getElementById("tracker-schedule-card");
+  const cashierCard = document.getElementById("tracker-cashier-card");
   const remarksBox = document.getElementById("tracker-remarks-box");
   const checklistEl = document.getElementById("tracker-checklist");
   const emailInput = document.getElementById("tracker-followup-email-input");
-  const uploadCard = document.getElementById("tracker-followup-upload-card");
-  const photosGallery = document.getElementById("tracker-photos-gallery");
   const notifListEl = document.getElementById("tracker-notifications-list");
 
   if (lockBadge) {
     lockBadge.className = r.status === "Completed" ? "pill pill-green" : "pill pill-blue";
-    lockBadge.textContent = r.status === "Completed" ? "✓ Officially Completed (Fixed)" : "🔒 Enrollment Fixed — Waiting Update";
+    lockBadge.textContent = r.pickup_claimed
+      ? "COR Claimed ✓"
+      : (r.status === "Completed" ? "Verified — Ready for Claiming" : "Pre-Enrollment Active");
   }
-  if (statusEl) statusEl.innerHTML = statusPill(r.status);
+  if (statusEl) statusEl.innerHTML = statusPill(r.status, r.pickup_claimed);
   if (qEl) qEl.textContent = r.queue_number;
   if (refEl) refEl.textContent = r.reference_number;
 
-  const verifyCode = generateSmartVerifyCode(r, info.course || "ENR");
+  const verifyCode = generateSmartVerifyCode(r, info.course || r.program || "ENR");
   if (verifyEl) verifyEl.textContent = verifyCode;
   if (barcodeEl) barcodeEl.innerHTML = buildBarcodeSvg(verifyCode);
 
-  if (waitWrap) {
-    if (r.status === "Waiting") {
-      const ahead = Number(r.ahead_count || 0);
-      const mins = Number(r.est_wait_mins || estimateSmartWaitMins(r.transaction_type, r.priority_level));
-      waitWrap.innerHTML = `<span class="wait-badge">${ahead} ahead of you • ~${mins} mins wait</span>`;
-    } else if (r.status === "Currently Being Served") {
-      waitWrap.innerHTML = `<span class="wait-badge" style="background:var(--green-bg);color:var(--green);border-color:#a7f3d0;">Proceed to ${escapeHtml(r.window_name || "Counter")} now!</span>`;
-    } else if (r.status === "Needs Follow-Up") {
-      waitWrap.innerHTML = `<span class="wait-badge" style="background:var(--red-bg);color:var(--red);border-color:#fecaca;">Action Needed: Missing Requirements</span>`;
+  if (schedBadgeWrap) {
+    schedBadgeWrap.innerHTML = r.pickup_day
+      ? `<span class="wait-badge">${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} • ${escapeHtml(r.pickup_time)}</span>`
+      : `<span class="wait-badge">Pending Schedule Assignment</span>`;
+  }
+
+  const missingSet = new Set(Array.isArray(r.missing_docs) ? r.missing_docs : info.missingDocs);
+
+  if (turnAlert) {
+    if (r.pickup_claimed) {
+      turnAlert.className = "turn-alert turn-now";
+      turnAlert.innerHTML = `<strong>Enrollment Finalized &amp; Claimed!</strong> You have claimed your ${escapeHtml(r.pickup_items || "COR")}.`;
+    } else if (r.status === "Completed") {
+      turnAlert.className = "turn-alert turn-now";
+      turnAlert.innerHTML = `<strong>Ready for School Claiming!</strong> Visit the CMDI Registrar on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
+    } else if (r.status === "Needs Follow-Up" || missingSet.size > 0) {
+      turnAlert.className = "turn-alert turn-followup";
+      turnAlert.innerHTML = `<strong>Catch-Up Required:</strong> You have ${missingSet.size} remaining physical requirement(s) to submit on or before <strong>${escapeHtml(r.catchup_deadline || "Saturday")}</strong> to finalize your enrollment.`;
     } else {
-      waitWrap.innerHTML = `<span class="wait-badge" style="background:var(--green-bg);color:var(--green);border-color:#a7f3d0;">All Requirements Verified ✓</span>`;
+      turnAlert.className = "turn-alert turn-soon";
+      turnAlert.innerHTML = `<strong>Scheduled for Physical Submission:</strong> Bring your physical photocopies and originals on <strong>${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} (${escapeHtml(r.pickup_time)})</strong> and present Claim Code <strong>${escapeHtml(r.queue_number)}</strong>.`;
     }
   }
 
-  if (turnAlert) {
-    if (r.status === "Currently Being Served") {
-      turnAlert.className = "turn-alert turn-now";
-      turnAlert.innerHTML = `📢 <strong>IT'S YOUR TURN!</strong> Please proceed immediately to <strong>${escapeHtml(r.window_name || "the Registrar Counter")}</strong>.`;
-    } else if (r.status === "Waiting" && Number(r.ahead_count) <= 2) {
-      turnAlert.className = "turn-alert turn-soon";
-      turnAlert.innerHTML = `⏳ <strong>Malapit ka na!</strong> Only <strong>${r.ahead_count}</strong> student(s) ahead of you. Please prepare your documents.`;
-    } else if (r.status === "Needs Follow-Up") {
-      turnAlert.className = "turn-alert turn-followup";
-      turnAlert.innerHTML = `⚠ <strong>Follow-Up Required:</strong> The Registrar flagged missing documents below. Upload a photo below or bring them to the counter.`;
-    } else {
-      turnAlert.className = "turn-alert hidden";
-      turnAlert.innerHTML = "";
-    }
+  if (schedCard) {
+    schedCard.style.borderColor = "#93c5fd";
+    schedCard.style.background = "var(--sky)";
+    schedCard.innerHTML = `
+      <h4>Campus Submission &amp; COR Claiming Schedule</h4>
+      <div class="info-kv-grid mt-12">
+        <div class="info-kv"><span>Assigned Day &amp; Date</span><strong>${escapeHtml(r.pickup_day ? `${r.pickup_day}, ${r.pickup_date}` : "Pending")}</strong></div>
+        <div class="info-kv"><span>Time Window</span><strong>${escapeHtml(r.pickup_time || "8:00 AM - 5:00 PM")}</strong></div>
+        <div class="info-kv"><span>Document(s) to Claim</span><strong>${escapeHtml(r.pickup_items || "COR & School ID")}</strong></div>
+        <div class="info-kv"><span>Registrar Hours</span><strong>Mon–Sat, 8:00 AM – 5:00 PM</strong></div>
+      </div>
+      ${
+        r.catchup_deadline
+          ? `<div class="mt-12" style="color:var(--red);font-size:0.84rem;font-weight:700;">
+               Catch-Up Deadline for Pending Items / Payment: ${escapeHtml(r.catchup_deadline)}
+             </div>`
+          : ""
+      }
+    `;
+  }
+
+  if (cashierCard) {
+    const isCleared = Boolean(r.cashier_verified);
+    cashierCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+        <h4>Scholarship &amp; Cashier Initial Payment</h4>
+        <span class="pill ${isCleared ? "pill-green" : "pill-amber"}">${isCleared ? "Cashier Verified ✓" : "Pending Cashier"}</span>
+      </div>
+      <div class="info-kv-grid mt-12">
+        <div class="info-kv"><span>Scholarship</span><strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong></div>
+        <div class="info-kv"><span>Initial Payment</span><strong>${escapeHtml(formatPeso(r.amount_paid))}</strong></div>
+        <div class="info-kv"><span>Payment Status</span><strong>${escapeHtml(r.payment_status || "Unpaid")}</strong></div>
+        <div class="info-kv"><span>Official Receipt #</span><strong>${escapeHtml(r.or_number || "Pay at Cashier")}</strong></div>
+      </div>
+    `;
   }
 
   if (metaGrid) {
     metaGrid.innerHTML = `
       <div><strong>Student:</strong> ${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</div>
       ${info.campus ? `<div><strong>Campus:</strong> ${escapeHtml(info.campus)}</div>` : ""}
-      ${info.course ? `<div><strong>Course / Level:</strong> ${escapeHtml(info.course)} (${escapeHtml(info.yearLevel)})</div>` : ""}
-      <div><strong>Follow-Up Gmail:</strong> ${escapeHtml(r.followup_email || "—")}</div>
-      <div><strong>Priority:</strong> ${escapeHtml(r.priority_label)}</div>
+      ${(info.course || r.program) ? `<div><strong>Program / Level:</strong> ${escapeHtml(info.course || r.program)} (${escapeHtml(info.yearLevel || "—")})</div>` : ""}
+      <div><strong>Gmail:</strong> ${escapeHtml(r.followup_email || "—")}</div>
       <div><strong>Submitted:</strong> ${escapeHtml(r.created_at)}</div>
     `;
   }
@@ -747,7 +861,7 @@ function renderStudentEnrollmentTracker(data) {
       remarksBox.style.borderColor = r.status === "Needs Follow-Up" ? "#f59e0b" : "#a7f3d0";
       remarksBox.style.background = r.status === "Needs Follow-Up" ? "var(--amber-bg)" : "var(--green-bg)";
       remarksBox.innerHTML = `
-        <h4 style="color:${r.status === "Needs Follow-Up" ? "#92400e" : "var(--green)"};">Registrar Remarks</h4>
+        <h4 style="color:${r.status === "Needs Follow-Up" ? "#92400e" : "var(--green)"};">Registrar Status Summary</h4>
         <p class="mt-4">${escapeHtml(r.admin_remarks)}</p>
       `;
     } else {
@@ -757,49 +871,19 @@ function renderStudentEnrollmentTracker(data) {
 
   const allReqs = getAllReqsForRecord(r, info);
   const verifiedSet = new Set(Array.isArray(r.verified_docs) ? r.verified_docs : []);
-  const missingSet = new Set(Array.isArray(r.missing_docs) ? r.missing_docs : info.missingDocs);
-  const declaredSet = new Set(info.docs || []);
 
   if (checklistEl) {
     if (allReqs.length === 0) {
-      checklistEl.innerHTML = `<span class="subtext">No specific requirement checklist attached.</span>`;
+      checklistEl.innerHTML = `<span class="subtext">No specific physical requirement checklist attached.</span>`;
     } else {
       checklistEl.innerHTML = allReqs
         .map((req) => {
-          if (r.status === "Completed" || verifiedSet.has(req)) {
-            return `<div class="tracker-req-row req-ok"><span>✓ ${escapeHtml(req)}</span><span class="pill pill-green">Verified</span></div>`;
+          if (r.status === "Completed" || (!missingSet.has(req) && verifiedSet.has(req))) {
+            return `<div class="tracker-req-row req-ok"><span>✓ ${escapeHtml(req)}</span><span class="pill pill-green">${r.status === "Completed" ? "Verified" : "Ready to Bring"}</span></div>`;
           }
-          if (missingSet.has(req)) {
-            return `<div class="tracker-req-row req-miss"><span>⚠ ${escapeHtml(req)}</span><span class="pill pill-red">Missing / Kulang</span></div>`;
-          }
-          if (declaredSet.has(req)) {
-            return `<div class="tracker-req-row req-pend"><span>⏳ ${escapeHtml(req)}</span><span class="pill pill-blue">Pending Review</span></div>`;
-          }
-          return `<div class="tracker-req-row req-miss"><span>⚠ ${escapeHtml(req)}</span><span class="pill pill-amber">To Follow</span></div>`;
+          return `<div class="tracker-req-row req-miss"><span>⚠ ${escapeHtml(req)}</span><span class="pill pill-red">Missing — Must Catch Up</span></div>`;
         })
         .join("");
-    }
-  }
-
-  const showUpload = r.status === "Needs Follow-Up" || missingSet.size > 0;
-  if (uploadCard) {
-    uploadCard.classList.toggle("hidden", !showUpload || r.status === "Completed");
-  }
-
-  const followupPhotos = Array.isArray(r.followup_photos) ? r.followup_photos : [];
-  if (photosGallery) {
-    if (followupPhotos.length > 0 || info.photoUrl) {
-      photosGallery.classList.remove("hidden");
-      const items = [];
-      if (info.photoUrl) {
-        items.push(`<a href="${escapeHtml(info.photoUrl)}" target="_blank" rel="noopener" class="doc-tag">📷 ${escapeHtml(info.docLabel || "Initial Photo")}</a>`);
-      }
-      followupPhotos.forEach((p) => {
-        items.push(`<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener" class="doc-tag">📎 ${escapeHtml(p.label)}</a>`);
-      });
-      photosGallery.innerHTML = `<h4>Uploaded Document Photos</h4><div class="doc-tags-wrap mt-12">${items.join("")}</div>`;
-    } else {
-      photosGallery.classList.add("hidden");
     }
   }
 
@@ -868,108 +952,8 @@ if (saveEmailBtn) {
     }
   });
 }
-
-const trackerFollowupForm = document.getElementById("tracker-followup-form");
-if (trackerFollowupForm) {
-  trackerFollowupForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!currentTrackerRef) return;
-    const labelEl = document.getElementById("tracker-followup-doc-label");
-    const fileEl = document.getElementById("tracker-followup-photo");
-    const btn = document.getElementById("tracker-followup-btn");
-    const file = fileEl?.files?.[0];
-    if (!file) {
-      showToast("Please select a photo to upload.", true);
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("Photo must be 5MB or smaller.", true);
-      return;
-    }
-
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Uploading...";
-    }
-
-    try {
-      const fd = new FormData();
-      fd.append("doc_label", labelEl?.value.trim() || "Follow-Up Document");
-      fd.append("file", file);
-      const res = await fetch(`/api/requests/${encodeURIComponent(currentTrackerRef)}/followup-upload`, {
-        method: "POST",
-        body: fd,
-      });
-      const data = await safeJson(res);
-      if (!res.ok) {
-        showToast(data.error || "Upload failed.", true);
-        return;
-      }
-      e.target.reset();
-      showToast(data.message || "Follow-up photo uploaded!");
-      loadState();
-    } catch {
-      showToast("Network error uploading photo.", true);
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "Upload Follow-Up Photo";
-      }
-    }
-  });
-}
-
 // =========================================================================
-// VOICE ANNOUNCEMENT CONTROLLER
-// =========================================================================
-let voiceEnabled = true;
-let initialServingSynced = false;
-const announcedServingKeys = new Set();
-
-const voiceToggleBtn = document.getElementById("voice-toggle-btn");
-if (voiceToggleBtn) {
-  voiceToggleBtn.addEventListener("click", () => {
-    voiceEnabled = !voiceEnabled;
-    voiceToggleBtn.textContent = voiceEnabled ? "Voice Sound: ON" : "Voice Sound: OFF";
-    if (!voiceEnabled && "speechSynthesis" in window) window.speechSynthesis.cancel();
-    showToast(voiceEnabled ? "Voice announcements enabled." : "Voice announcements muted.");
-  });
-}
-
-function speakServingTicket(record) {
-  if (!voiceEnabled || !("speechSynthesis" in window) || !record) return;
-  try {
-    const windowText = record.window_name ? ` Please proceed to ${record.window_name}.` : " Please proceed to the counter.";
-    const queueSpoken = String(record.queue_number || "").replace("-", " ");
-    const utterance = new SpeechSynthesisUtterance(
-      `Now serving queue number ${queueSpoken}, ${record.student_name}.${windowText}`
-    );
-    utterance.rate = 0.95;
-    window.speechSynthesis.speak(utterance);
-  } catch {}
-}
-
-function syncServingAnnouncements(currentlyServing = []) {
-  const currentKeys = new Set(currentlyServing.map((r) => `${r.reference_number || r.queue_number}|${r.window_name || ""}`));
-  if (!initialServingSynced) {
-    currentKeys.forEach((k) => announcedServingKeys.add(k));
-    initialServingSynced = true;
-    return;
-  }
-  currentlyServing.forEach((r) => {
-    const key = `${r.reference_number || r.queue_number}|${r.window_name || ""}`;
-    if (!announcedServingKeys.has(key)) {
-      announcedServingKeys.add(key);
-      speakServingTicket(r);
-    }
-  });
-  Array.from(announcedServingKeys).forEach((k) => {
-    if (!currentKeys.has(k)) announcedServingKeys.delete(k);
-  });
-}
-
-// =========================================================================
-// UNIFIED TAB SWITCHING (DESKTOP TABS + GCASH MOBILE NAV)
+// UNIFIED TAB SWITCHING & AUTO-SLIDE NAV TABS
 // =========================================================================
 let tabSwitchTimer = null;
 function switchToTab(targetTab) {
@@ -1020,9 +1004,6 @@ document.querySelectorAll(".js-mobile-nav").forEach((btn) => {
   btn.addEventListener("click", () => switchToTab(btn.dataset.tab));
 });
 
-// =========================================================================
-// AUTO-SLIDE NAV TABS (PING-PONG BACK & FORTH, PAUSES ON TOUCH/CLICK)
-// =========================================================================
 function initAutoSlideNavTabs() {
   const navInner = document.querySelector(".nav-tabs .nav-inner");
   if (!navInner) return;
@@ -1054,10 +1035,9 @@ function initAutoSlideNavTabs() {
   function step(now) {
     const dt = Math.min(40, now - lastTime);
     lastTime = now;
-
     const maxScroll = navInner.scrollWidth - navInner.clientWidth;
     if (maxScroll > 4 && Date.now() >= pauseUntil) {
-      virtualScroll += direction * (dt * 0.032); // smooth ping-pong speed
+      virtualScroll += direction * (dt * 0.032);
       if (virtualScroll >= maxScroll) {
         virtualScroll = maxScroll;
         direction = -1;
@@ -1071,10 +1051,8 @@ function initAutoSlideNavTabs() {
     } else if (Date.now() < pauseUntil) {
       virtualScroll = navInner.scrollLeft;
     }
-
     requestAnimationFrame(step);
   }
-
   requestAnimationFrame(step);
 }
 initAutoSlideNavTabs();
@@ -1085,8 +1063,8 @@ initAutoSlideNavTabs();
 let activeSortedLevel = "ALL";
 let latestSortedPayload = null;
 const sortedFolderState = {
-  programKey: null,   // e.g. "College||BSIS"
-  statusGroup: null,  // "complete" | "incomplete" | null
+  programKey: null,
+  statusGroup: null,
   collapsedYears: new Set(),
 };
 
@@ -1097,14 +1075,14 @@ function renderStudentRowHtml(st, idx, isStaff) {
         <strong>${idx + 1}. ${escapeHtml(st.student_name)}</strong>
         <div class="subtext">
           <code>${escapeHtml(st.queue_number)}</code> • ID: ${escapeHtml(st.student_id)} • ${escapeHtml(st.year_level || "—")} • ${escapeHtml(st.transaction_type)}
-          ${st.window_name ? ` • <strong>${escapeHtml(st.window_name)}</strong>` : ""}
+          ${st.pickup_day ? ` • <strong>${escapeHtml(st.pickup_day)} (${escapeHtml(st.pickup_date || "")})</strong>` : ""}
         </div>
       </div>
       <div class="btn-group">
-        ${statusPill(st.status)}
+        ${statusPill(st.status, st.pickup_claimed)}
         ${
           isStaff
-            ? `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(st.reference_number)}">Info</button>`
+            ? `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(st.reference_number)}">Check Info</button>`
             : ""
         }
       </div>
@@ -1125,30 +1103,25 @@ function renderSortedFolderView() {
     return;
   }
 
-  // Group into Map: "Level||Program" -> array of students (already sorted by Merge Sort)
   const programMap = new Map();
   students.forEach((st) => {
     const lvl = st.education_level || "Other Services";
     const prog = st.program || "Other";
     const key = `${lvl}||${prog}`;
-    if (!programMap.has(key)) {
-      programMap.set(key, { level: lvl, program: prog, items: [] });
-    }
+    if (!programMap.has(key)) programMap.set(key, { level: lvl, program: prog, items: [] });
     programMap.get(key).items.push(st);
   });
 
-  // Reset opened folder if filter changed and that folder no longer exists
   if (sortedFolderState.programKey && !programMap.has(sortedFolderState.programKey)) {
     sortedFolderState.programKey = null;
     sortedFolderState.statusGroup = null;
   }
 
-  // VIEW 3: INSIDE COMPLETE OR NOT COMPLETE -> SHOW 1ST TO 4TH YEAR SORTED LISTS
   if (sortedFolderState.programKey && sortedFolderState.statusGroup) {
     const folder = programMap.get(sortedFolderState.programKey);
     const wantComplete = sortedFolderState.statusGroup === "complete";
     const filtered = folder.items.filter((s) => Boolean(s.is_complete) === wantComplete);
-    const labelText = wantComplete ? "✅ Complete" : "⏳ Not Complete";
+    const labelText = wantComplete ? "Complete" : "Pending / Not Complete";
 
     const byYear = new Map();
     filtered.forEach((s) => {
@@ -1159,7 +1132,7 @@ function renderSortedFolderView() {
 
     let yearsHtml = "";
     if (byYear.size === 0) {
-      yearsHtml = `<div class="empty-cell">No ${wantComplete ? "complete" : "incomplete"} students in ${escapeHtml(folder.program)} yet.</div>`;
+      yearsHtml = `<div class="empty-cell">No ${wantComplete ? "complete" : "pending"} students in ${escapeHtml(folder.program)} yet.</div>`;
     } else {
       byYear.forEach((list, yr) => {
         const yearKey = `${sortedFolderState.programKey}|${sortedFolderState.statusGroup}|${yr}`;
@@ -1180,7 +1153,7 @@ function renderSortedFolderView() {
     container.innerHTML = `
       <div class="sorted-breadcrumb">
         <div class="sorted-crumb-path">
-          <button type="button" class="sorted-crumb-link js-crumb-root">📁 All Programs</button>
+          <button type="button" class="sorted-crumb-link js-crumb-root">All Programs</button>
           <span>›</span>
           <button type="button" class="sorted-crumb-link js-crumb-prog">${escapeHtml(folder.program)}</button>
           <span>›</span>
@@ -1193,7 +1166,6 @@ function renderSortedFolderView() {
     return;
   }
 
-  // VIEW 2: INSIDE A PROGRAM FOLDER -> SHOW 2 BOXES (COMPLETE vs NOT COMPLETE)
   if (sortedFolderState.programKey) {
     const folder = programMap.get(sortedFolderState.programKey);
     const completeList = folder.items.filter((s) => Boolean(s.is_complete));
@@ -1214,9 +1186,9 @@ function renderSortedFolderView() {
     container.innerHTML = `
       <div class="sorted-breadcrumb">
         <div class="sorted-crumb-path">
-          <button type="button" class="sorted-crumb-link js-crumb-root">📁 All Programs</button>
+          <button type="button" class="sorted-crumb-link js-crumb-root">All Programs</button>
           <span>›</span>
-          <span>📂 ${escapeHtml(folder.program)} (${escapeHtml(folder.level)})</span>
+          <span>${escapeHtml(folder.program)} (${escapeHtml(folder.level)})</span>
         </div>
         <button type="button" class="btn btn-outline btn-sm js-crumb-root">← Back to Programs</button>
       </div>
@@ -1224,19 +1196,19 @@ function renderSortedFolderView() {
       <div class="status-boxes-grid">
         <button type="button" class="status-folder-box box-complete js-open-status-box" data-status-group="complete">
           <div class="status-box-head">
-            <span class="status-box-title">✅ Complete (1st–4th Yr / Levels)</span>
+            <span class="status-box-title">Complete (Verified)</span>
             <strong class="status-box-count">${completeList.length}</strong>
           </div>
-          <p class="subtext">Tap to view sorted Complete students per year level</p>
+          <p class="subtext">Click to view verified students by year level</p>
           <div class="folder-stats">${buildYearSummary(completeList)}</div>
         </button>
 
         <button type="button" class="status-folder-box box-incomplete js-open-status-box" data-status-group="incomplete">
           <div class="status-box-head">
-            <span class="status-box-title">⏳ Not Complete (1st–4th Yr / Levels)</span>
+            <span class="status-box-title">Pending / Not Complete</span>
             <strong class="status-box-count">${incompleteList.length}</strong>
           </div>
-          <p class="subtext">Tap to view sorted Waiting / Follow-Up students per year level</p>
+          <p class="subtext">Click to view pending or follow-up students by year level</p>
           <div class="folder-stats">${buildYearSummary(incompleteList)}</div>
         </button>
       </div>
@@ -1244,7 +1216,6 @@ function renderSortedFolderView() {
     return;
   }
 
-  // VIEW 1: PROGRAM FOLDERS GROUPED BY EDUCATION LEVEL
   const byLevel = new Map();
   programMap.forEach((folder, key) => {
     if (!byLevel.has(folder.level)) byLevel.set(folder.level, []);
@@ -1257,7 +1228,7 @@ function renderSortedFolderView() {
     html += `
       <div class="sorted-level-block">
         <div class="sorted-level-header">
-          <span>🎓 ${escapeHtml(lvl)}</span>
+          <span>${escapeHtml(lvl)}</span>
           <span class="pill pill-blue">${folders.length} Folder(s) • ${lvlTotal} Student(s)</span>
         </div>
         <div class="sorted-folder-grid">
@@ -1272,8 +1243,8 @@ function renderSortedFolderView() {
                     <span class="pill pill-blue">${f.items.length}</span>
                   </div>
                   <div class="folder-stats">
-                    <span class="pill pill-green">✓ ${compCount} Complete</span>
-                    <span class="pill pill-amber">⏳ ${incCount} Not Complete</span>
+                    <span class="pill pill-green">${compCount} Complete</span>
+                    <span class="pill pill-amber">${incCount} Pending</span>
                   </div>
                 </button>`;
             })
@@ -1286,7 +1257,7 @@ function renderSortedFolderView() {
     html += `
       <div class="sorted-level-block mt-16">
         <div class="sorted-level-header">
-          <span>🔍 Matching Students for "${escapeHtml(searchVal)}"</span>
+          <span>Matching Students for "${escapeHtml(searchVal)}"</span>
           <span class="pill pill-blue">${students.length} Match(es)</span>
         </div>
         <div class="sorted-prog-list">
@@ -1403,45 +1374,30 @@ document.querySelectorAll("#sorted-level-pills .level-pill").forEach((pill) => {
 });
 
 const sortedSearchInput = document.getElementById("sorted-search-input");
-if (sortedSearchInput) {
-  sortedSearchInput.addEventListener("input", loadSortedStudents);
-}
+if (sortedSearchInput) sortedSearchInput.addEventListener("input", loadSortedStudents);
 
-const seedDemoBtn = document.getElementById("seed-demo-students-btn");
-if (seedDemoBtn) {
-  seedDemoBtn.addEventListener("click", async () => {
-    seedDemoBtn.disabled = true;
-    try {
-      const res = await fetch("/api/demo/seed", { method: "POST" });
-      const data = await safeJson(res);
-      showToast(res.ok ? (data.message || "Sample students loaded!") : (data.error || "Failed."), !res.ok);
-      if (res.ok) {
-        await loadState();
-        await loadSortedStudents();
-      }
-    } catch {
-      showToast("Network error loading sample students.", true);
-    } finally {
-      seedDemoBtn.disabled = false;
-    }
-  });
-}
 // =========================================================================
-// MAIN STATE LOADER
+// MAIN STATE LOADER & REGISTRAR WORKFLOW
 // =========================================================================
 let latestQueueState = null;
+let activeTriage = "ALL";
+let activePickupDay = "ALL";
 
 async function loadState() {
   const sortByEl = document.getElementById("sort-by");
   const sortOrderEl = document.getElementById("sort-order");
   const filterStatusEl = document.getElementById("filter-status");
   const filterTypeEl = document.getElementById("filter-type");
+  const tableSearchEl = document.getElementById("reg-table-search");
 
   const params = new URLSearchParams({
     sort_by: sortByEl ? sortByEl.value : "arrival_seq",
     order: sortOrderEl ? sortOrderEl.value : "desc",
     status: filterStatusEl ? filterStatusEl.value : "ALL",
     transaction_type: filterTypeEl ? filterTypeEl.value : "ALL",
+    triage: activeTriage,
+    pickup_day: activePickupDay,
+    q: tableSearchEl ? tableSearchEl.value.trim() : "",
   });
 
   try {
@@ -1452,98 +1408,16 @@ async function loadState() {
     const data = await safeJson(res);
     latestQueueState = data;
 
-    [
-      ...(data.transactions || []),
-      ...(data.currently_serving || []),
-      ...(data.priority_waiting || []),
-      ...(data.fifo_waiting || []),
-    ].forEach((r) => {
+    (data.transactions || []).forEach((r) => {
       if (r && r.reference_number) recordsCacheByRef.set(r.reference_number, r);
     });
 
-    const mobileServingEl = document.getElementById("mobile-now-serving");
-    if (mobileServingEl) {
-      const servingList = data.currently_serving || [];
-      mobileServingEl.textContent = servingList.length
-        ? servingList.slice(0, 2).map((s) => `${s.queue_number}${s.window_name ? " (" + s.window_name + ")" : ""}`).join(" • ")
-        : "Waiting for next call";
-    }
-
-    syncServingAnnouncements(data.currently_serving || []);
     renderStudentEnrollmentTracker(data);
-    renderMonitor(data);
     renderRegistrar(data);
     renderServiceBreakdown(data);
     renderDsaMetrics(data.dsa_metrics, data);
   } catch (err) {
     console.error("Failed to fetch state:", err);
-  }
-}
-
-function renderMonitor(data) {
-  const servingEl = document.getElementById("now-serving-grid");
-  if (!servingEl) return;
-
-  const currentlyServing = data.currently_serving || [];
-  const priorityWaiting = data.priority_waiting || [];
-  const fifoWaiting = data.fifo_waiting || [];
-
-  servingEl.innerHTML =
-    currentlyServing.length === 0
-      ? `<div class="empty-cell">No student currently at the counter. Waiting for registrar to call next...</div>`
-      : currentlyServing
-          .map(
-            (r) => `
-      <div class="serving-item">
-        <div class="serving-q">${escapeHtml(r.queue_number)}</div>
-        <strong>${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</strong>
-        <span>${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</span>
-        <div class="btn-group">
-          ${r.window_name ? `<span class="pill pill-green">${escapeHtml(r.window_name)}</span>` : ""}
-          ${priorityPill(r.priority_level)}
-        </div>
-      </div>`
-          )
-          .join("");
-
-  const totalPrio = data.waiting_counts?.priority ?? priorityWaiting.length;
-  const prioEl = document.getElementById("monitor-priority-list");
-  if (prioEl) {
-    prioEl.innerHTML =
-      priorityWaiting.length === 0
-        ? `<div class="empty-cell">No waiting priority requests.</div>`
-        : priorityWaiting
-            .map(
-              (r) => `
-        <div class="queue-item">
-          <div><strong>${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</div></div>
-          ${priorityPill(r.priority_level)}
-        </div>`
-            )
-            .join("") +
-          (totalPrio > priorityWaiting.length
-            ? `<div class="subtext" style="text-align:center;padding:6px;">Showing next ${priorityWaiting.length} of ${totalPrio} waiting</div>`
-            : "");
-  }
-
-  const totalFifo = data.waiting_counts?.fifo ?? fifoWaiting.length;
-  const fifoEl = document.getElementById("monitor-fifo-list");
-  if (fifoEl) {
-    fifoEl.innerHTML =
-      fifoWaiting.length === 0
-        ? `<div class="empty-cell">No waiting regular requests.</div>`
-        : fifoWaiting
-            .map(
-              (r, idx) => `
-        <div class="queue-item">
-          <div><strong>#${idx + 1} • ${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</div></div>
-          <span class="pill pill-blue">Waiting</span>
-        </div>`
-            )
-            .join("") +
-          (totalFifo > fifoWaiting.length
-            ? `<div class="subtext" style="text-align:center;padding:6px;">Showing next ${fifoWaiting.length} of ${totalFifo} waiting</div>`
-            : "");
   }
 }
 
@@ -1554,47 +1428,37 @@ function renderRegistrar(data) {
   const stats = data.stats || {};
   totalEl.textContent = stats.total ?? 0;
   document.getElementById("stat-waiting").textContent = stats.waiting ?? 0;
-  document.getElementById("stat-serving").textContent = stats.serving ?? 0;
-  const followupEl = document.getElementById("stat-followup");
-  if (followupEl) followupEl.textContent = stats.followup ?? 0;
+  document.getElementById("stat-followup").textContent = stats.followup ?? 0;
   document.getElementById("stat-completed").textContent = stats.completed ?? 0;
+  document.getElementById("stat-claimed").textContent = stats.claimed ?? 0;
   document.getElementById("stat-cancelled").textContent = stats.cancelled ?? 0;
 
-  const regServing = document.getElementById("registrar-serving-list");
-  const currentlyServing = data.currently_serving || [];
-  if (regServing) {
-    regServing.innerHTML =
-      currentlyServing.length === 0
-        ? `<div class="empty-cell">No active student at counter. Click "Call Next Student" to serve the next request.</div>`
-        : currentlyServing
-            .map((r) => {
-              const info = parseEnrollmentNotes(r.notes);
-              const missingCount = (r.missing_docs && r.missing_docs.length) || info.missingDocs.length;
-              return `
-          <div class="serving-item">
-            <div class="serving-q">${escapeHtml(r.queue_number)}</div>
-            <strong>${escapeHtml(r.student_name)} (${escapeHtml(r.student_id)})</strong>
-            <span>${escapeHtml(r.transaction_type)}${info.course ? ` • <strong>${escapeHtml(info.course)}</strong>` : ""}</span>
-            ${missingCount > 0 ? `<div><span class="pill pill-red">⚠ May Kulang (${missingCount})</span></div>` : ""}
-            ${info.concern ? `<div><span class="pill pill-amber">💬 May Concern</span></div>` : ""}
-            ${r.window_name ? `<div><span class="pill pill-green">${escapeHtml(r.window_name)}</span></div>` : ""}
-            <small>Ref: ${escapeHtml(r.reference_number)}</small>
-            <div class="btn-group mt-12">
-              <button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info</button>
-              <button type="button" class="btn btn-success btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Completed">Mark Completed</button>
-              <button type="button" class="btn btn-danger btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Cancelled">Cancel</button>
-            </div>
-          </div>`;
-            })
-            .join("");
+  const mobileHeroEl = document.getElementById("mobile-hero-status");
+  if (mobileHeroEl) {
+    mobileHeroEl.textContent = `${stats.waiting ?? 0} Pending • ${stats.completed ?? 0} Verified`;
   }
+
+  const tc = data.triage_counts || {};
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val ?? 0; };
+  setTxt("tc-all", tc.all);
+  setTxt("tc-waiting", tc.waiting);
+  setTxt("tc-followup", tc.needs_followup);
+  setTxt("tc-unpaid", tc.unpaid_cashier);
+  setTxt("tc-ready", tc.ready_pickup);
+  setTxt("tc-claimed", tc.claimed);
+
+  const dayCounts = data.pickup_day_counts || {};
+  ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].forEach((d) => {
+    const dc = dayCounts[d] || {};
+    setTxt(`pd-${d}`, dc.pending ?? 0);
+  });
 
   const tbody = document.getElementById("transactions-tbody");
   if (!tbody) return;
 
   const transactions = data.transactions || [];
   if (transactions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">No transaction records found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No student records match the current filter.</td></tr>`;
     return;
   }
 
@@ -1602,39 +1466,37 @@ function renderRegistrar(data) {
     .map((r) => {
       const info = parseEnrollmentNotes(r.notes);
       const missingCount = (r.missing_docs && r.missing_docs.length) || info.missingDocs.length;
-      const followupPhotosCount = (r.followup_photos && r.followup_photos.length) || 0;
-      const badges = [];
-      if (info.course || r.program) badges.push(`<span class="pill pill-blue">${escapeHtml(info.course || r.program)}</span>`);
-      if (info.photoUrl) badges.push(`<span class="pill pill-green">📷 Photo</span>`);
-      if (followupPhotosCount > 0) badges.push(`<span class="pill pill-blue">📎 ${followupPhotosCount} Follow-Up</span>`);
-      if (missingCount > 0) badges.push(`<span class="pill pill-red">⚠ ${missingCount} Kulang</span>`);
-      if (info.concern) badges.push(`<span class="pill pill-amber">💬 Concern</span>`);
-      const courseTag = badges.length ? `<div class="mt-4 btn-group">${badges.join("")}</div>` : "";
+      const cashierPill = r.cashier_verified
+        ? `<span class="pill pill-green">${r.scholarship_type === "Full Scholar / DepEd Voucher" ? "Voucher Verified" : `Paid ${formatPeso(r.amount_paid)} ✓`}</span>`
+        : `<span class="pill pill-amber">${Number(r.amount_paid || 0) > 0 ? `${formatPeso(r.amount_paid)} (Unverified)` : "Pay at Cashier"}</span>`;
 
-      let statusActions = "";
-      if (r.status === "Waiting" || r.status === "Currently Being Served" || r.status === "Needs Follow-Up") {
-        statusActions = `
-          <button type="button" class="btn btn-success btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Completed">Complete</button>
-          <button type="button" class="btn btn-danger btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Cancelled">Cancel</button>
-        `;
+      const progTag = info.course || r.program
+        ? `<span class="pill pill-blue">${escapeHtml(info.course || r.program)}</span>`
+        : "";
+      const missTag = missingCount > 0
+        ? `<span class="pill pill-red">${missingCount} Missing</span>`
+        : "";
+
+      const schedCell = r.pickup_day
+        ? `<strong>${escapeHtml(r.pickup_day)}</strong><br/><small class="subtext">${escapeHtml(r.pickup_date || "")} • ${escapeHtml(r.pickup_time || "")}</small>`
+        : `<span class="subtext">Unscheduled</span>`;
+
+      let actionBtns = `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info</button>`;
+      if (r.status === "Waiting" || r.status === "Needs Follow-Up") {
+        actionBtns += `<button type="button" class="btn btn-success btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Completed">Complete</button>`;
+      } else if (r.status === "Completed" && !r.pickup_claimed) {
+        actionBtns += `<button type="button" class="btn btn-primary btn-sm js-toggle-claim-btn" data-ref="${escapeHtml(r.reference_number)}" data-claimed="1">Claim ✓</button>`;
       }
 
       return `
         <tr>
-          <td><strong>${escapeHtml(r.queue_number)}</strong></td>
-          <td><code>${escapeHtml(r.reference_number)}</code></td>
+          <td><strong>${escapeHtml(r.queue_number)}</strong><br/><small class="subtext"><code>${escapeHtml(r.reference_number)}</code></small></td>
           <td><strong>${escapeHtml(r.student_name)}</strong><br/><small class="subtext">${escapeHtml(r.student_id)}${r.followup_email ? ` • ${escapeHtml(r.followup_email)}` : ""}</small></td>
-          <td><strong>${escapeHtml(r.transaction_type)}</strong>${courseTag}</td>
-          <td>${priorityPill(r.priority_level)}</td>
-          <td>${statusPill(r.status)}</td>
-          <td>${r.window_name ? `<span class="pill pill-green">${escapeHtml(r.window_name)}</span>` : `<span class="subtext">—</span>`}</td>
-          <td>${escapeHtml(r.created_at)}</td>
-          <td>
-            <div class="btn-group">
-              <button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info</button>
-              ${statusActions}
-            </div>
-          </td>
+          <td><strong>${escapeHtml(r.transaction_type)}</strong><div class="mt-4 btn-group">${progTag}${missTag}</div></td>
+          <td><div><strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong></div><div class="mt-4">${cashierPill}</div></td>
+          <td>${statusPill(r.status, r.pickup_claimed)}</td>
+          <td>${schedCell}</td>
+          <td><div class="btn-group">${actionBtns}</div></td>
         </tr>`;
     })
     .join("");
@@ -1644,22 +1506,9 @@ function renderServiceBreakdown(data) {
   const container = document.getElementById("service-breakdown");
   if (!container) return;
 
-  let counts = {};
-  if (data.service_breakdown && typeof data.service_breakdown === "object" && !Array.isArray(data.service_breakdown)) {
-    counts = data.service_breakdown;
-  } else if (Array.isArray(data.service_breakdown)) {
-    data.service_breakdown.forEach((item) => {
-      counts[item.transaction_type || item.label || "Other"] = Number(item.count || 0);
-    });
-  } else {
-    (data.transactions || []).forEach((r) => {
-      const t = r.transaction_type || "Other";
-      counts[t] = (counts[t] || 0) + 1;
-    });
-  }
-
+  const counts = data.service_breakdown || {};
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const total = entries.reduce((sum, [, c]) => sum + c, 0);
+  const total = entries.reduce((sum, [, c]) => sum + Number(c || 0), 0);
   if (entries.length === 0 || total === 0) {
     container.innerHTML = `<div class="empty-cell">No service data recorded yet.</div>`;
     return;
@@ -1667,7 +1516,7 @@ function renderServiceBreakdown(data) {
 
   container.innerHTML = entries
     .map(([service, count]) => {
-      const pct = Math.round((count / total) * 100);
+      const pct = Math.round((Number(count) / total) * 100);
       return `
         <div class="breakdown-row">
           <div class="breakdown-head"><span>${escapeHtml(service)}</span><span>${count} (${pct}%)</span></div>
@@ -1679,7 +1528,7 @@ function renderServiceBreakdown(data) {
 
 function renderDsaMetrics(metrics, data = {}) {
   const fifoEl = document.getElementById("dsa-fifo-size");
-  if (!fifoEl || !metrics) return;
+  if (!fifoEl || !metrics || Object.keys(metrics).length === 0) return;
 
   fifoEl.textContent = metrics.fifo_size ?? 0;
   document.getElementById("dsa-heap-size").textContent = metrics.heap_size ?? 0;
@@ -1688,15 +1537,15 @@ function renderDsaMetrics(metrics, data = {}) {
 
   const heapBox = document.getElementById("visual-heap");
   if (heapBox) {
-    const heapItems = metrics.heap_preview || data.priority_waiting || [];
+    const heapItems = data.priority_waiting || [];
     heapBox.innerHTML =
       heapItems.length === 0
         ? `<span class="subtext">Heap is currently empty.</span>`
         : heapItems
             .slice(0, 12)
             .map((item, idx) => {
-              const q = typeof item === "string" ? item : item.queue_number;
-              const p = typeof item === "object" && item.priority_level ? ` (P${item.priority_level})` : "";
+              const q = item.queue_number;
+              const p = item.priority_level ? ` (P${item.priority_level})` : "";
               const rootCls = idx === 0 ? " root-node" : "";
               const arrow = idx < Math.min(heapItems.length, 12) - 1 ? `<span class="node-arrow">→</span>` : "";
               return `<span class="node-chip${rootCls}">${escapeHtml(q)}${escapeHtml(p)}</span>${arrow}`;
@@ -1706,23 +1555,22 @@ function renderDsaMetrics(metrics, data = {}) {
 
   const fifoBox = document.getElementById("visual-fifo");
   if (fifoBox) {
-    const fifoItems = metrics.fifo_preview || data.fifo_waiting || [];
+    const fifoItems = data.fifo_waiting || [];
     fifoBox.innerHTML =
       fifoItems.length === 0
         ? `<span class="subtext">FIFO Queue is currently empty.</span>`
         : fifoItems
             .slice(0, 12)
             .map((item, idx) => {
-              const q = typeof item === "string" ? item : item.queue_number;
               const arrow = idx < Math.min(fifoItems.length, 12) - 1 ? `<span class="node-arrow">→</span>` : "";
-              return `<span class="node-chip">${escapeHtml(q)}</span>${arrow}`;
+              return `<span class="node-chip">${escapeHtml(item.queue_number)}</span>${arrow}`;
             })
             .join("");
   }
 
   const hashBox = document.getElementById("visual-hash");
   if (hashBox) {
-    const buckets = metrics.hash_buckets || metrics.bucket_snapshot || [];
+    const buckets = metrics.bucket_snapshot || [];
     hashBox.innerHTML =
       buckets.length === 0
         ? `<span class="subtext">No indexed records in Hash Table yet.</span>`
@@ -1739,7 +1587,7 @@ function renderDsaMetrics(metrics, data = {}) {
 }
 
 // =========================================================================
-// ENROLLMENT FORM HELPERS & BARCODE
+// STUDENT ENROLLMENT FORM HELPERS & BARCODE
 // =========================================================================
 function isEnrollmentService(serviceName) {
   const s = String(serviceName || "").toLowerCase();
@@ -1771,26 +1619,6 @@ function buildBarcodeSvg(codeText) {
   return `<svg width="${x + 4}" height="36" viewBox="0 0 ${x + 4} 36" aria-label="Verification Barcode">${bars.join("")}</svg>`;
 }
 
-function estimateSmartWaitMins(txType, priorityLevel) {
-  const state = latestQueueState || {};
-  const prioList = state.priority_waiting || [];
-  const fifoList = state.fifo_waiting || [];
-  const durationFor = (typeStr) => {
-    const t = String(typeStr || "").toLowerCase();
-    if (t.includes("shift") || t.includes("enroll")) return 8;
-    if (t.includes("tor") || t.includes("transcript")) return 6;
-    return 4;
-  };
-  let aheadMins = 0;
-  if (Number(priorityLevel) <= 2) {
-    prioList.filter((r) => Number(r.priority_level) <= Number(priorityLevel)).forEach((r) => { aheadMins += durationFor(r.transaction_type); });
-  } else {
-    prioList.forEach((r) => { aheadMins += durationFor(r.transaction_type); });
-    fifoList.forEach((r) => { aheadMins += durationFor(r.transaction_type); });
-  }
-  return Math.max(3, Math.round(aheadMins / 2));
-}
-
 function updateMissingRequirementsSummary() {
   const summaryEl = document.getElementById("cmdi-missing-summary");
   const incompleteWrap = document.getElementById("cmdi-incomplete-wrap");
@@ -1803,12 +1631,12 @@ function updateMissingRequirementsSummary() {
 
   if (missing.length === 0) {
     summaryEl.className = "req-status-summary req-status-complete mt-12";
-    summaryEl.innerHTML = `✓ Complete Requirements (${checked.length}/${boxes.length} ready).`;
+    summaryEl.innerHTML = `All Physical Requirements Ready (${checked.length}/${boxes.length} checked). You will receive your Monday–Saturday submission &amp; claiming date immediately.`;
     if (incompleteWrap) incompleteWrap.classList.add("hidden");
     if (allowCb) allowCb.checked = false;
   } else {
     summaryEl.className = "req-status-summary req-status-missing mt-12";
-    summaryEl.innerHTML = `⚠ <strong>May Kulang (${checked.length}/${boxes.length} ready):</strong> ${escapeHtml(missing.join(", "))}`;
+    summaryEl.innerHTML = `<strong>Pending Requirements (${checked.length}/${boxes.length} ready):</strong> You will need to catch up and submit: ${escapeHtml(missing.join(", "))}.`;
     if (incompleteWrap) incompleteWrap.classList.remove("hidden");
   }
 }
@@ -1869,42 +1697,6 @@ if (cmdiTypeSelect) {
   updateStudentIdRequirement();
 }
 
-const docPhotoInput = document.getElementById("cmdi_doc_photo");
-if (docPhotoInput) {
-  docPhotoInput.addEventListener("change", () => {
-    const wrap = document.getElementById("cmdi-photo-preview-wrap");
-    const img = document.getElementById("cmdi-photo-preview");
-    const nameEl = document.getElementById("cmdi-photo-name");
-    const file = docPhotoInput.files && docPhotoInput.files[0];
-
-    if (!file || !wrap || !img) {
-      if (wrap) wrap.classList.add("hidden");
-      return;
-    }
-    if (!file.type.startsWith("image/")) {
-      setFieldError("cmdi_doc_photo", "err-cmdi_doc_photo", "Only image files (JPG, PNG, WEBP) are allowed.");
-      docPhotoInput.value = "";
-      wrap.classList.add("hidden");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setFieldError("cmdi_doc_photo", "err-cmdi_doc_photo", "Photo must be 5MB or smaller.");
-      docPhotoInput.value = "";
-      wrap.classList.add("hidden");
-      return;
-    }
-
-    setFieldError("cmdi_doc_photo", "err-cmdi_doc_photo", "");
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      img.src = ev.target.result;
-      if (nameEl) nameEl.textContent = `${file.name} (${Math.round(file.size / 1024)} KB)`;
-      wrap.classList.remove("hidden");
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 const reqForm = document.getElementById("request-form");
 if (reqForm) {
   reqForm.addEventListener("submit", async (e) => {
@@ -1936,8 +1728,10 @@ if (reqForm) {
     let finalNotes = extraNotes;
     let programCodeForTicket = "REG";
     let selectedProgram = "";
-    let uploadedPhotoUrl = "";
-    let docLabel = "";
+    let scholarshipType = "Not Scholar";
+    let paymentStatus = "Unpaid (Pay at School Cashier)";
+    let amountPaid = 0;
+    let orNumber = "";
     let checkedReqs = [];
     let missingReqs = [];
 
@@ -1948,10 +1742,12 @@ if (reqForm) {
       const yearLevel = document.getElementById("cmdi_year_level")?.value || "";
       const mobile = document.getElementById("cmdi_mobile")?.value.trim() || "";
       const guardian = document.getElementById("cmdi_guardian")?.value.trim() || "";
-      const isScholar = document.getElementById("cmdi_scholar")?.checked;
       const allowIncomplete = document.getElementById("cmdi_allow_incomplete")?.checked;
-      docLabel = document.getElementById("cmdi_doc_type")?.value || "Required Document";
-      const photoFile = document.getElementById("cmdi_doc_photo")?.files?.[0];
+
+      scholarshipType = document.getElementById("cmdi_scholarship")?.value || "Not Scholar";
+      const payMode = document.getElementById("cmdi_payment_mode")?.value || "unpaid";
+      const rawAmt = document.getElementById("cmdi_amount_paid")?.value || "0";
+      orNumber = (document.getElementById("cmdi_or_number")?.value || "").trim().toUpperCase();
 
       const vCampus = setFieldError("cmdi_campus", "err-cmdi_campus", campus ? "" : "Please select a CMDI campus.");
       const vProg = setFieldError("cmdi_program", "err-cmdi_program", program ? "" : "Please select a CMDI course/strand.");
@@ -1965,8 +1761,24 @@ if (reqForm) {
         else if (prevProgram === program) vPrev = setFieldError("cmdi_prev_program", "err-cmdi_prev_program", "Current and target course cannot be the same.");
       }
 
-      if (!vCampus || !vProg || !vYear || !vMob || !vGuard || !vPrev) {
-        showToast("Please fix the highlighted enrollment fields.", true);
+      let vPay = true;
+      if (scholarshipType === "Full Scholar / DepEd Voucher") {
+        paymentStatus = "Fully Covered (Scholar/Voucher)";
+        amountPaid = 0;
+      } else if (payMode === "paid") {
+        amountPaid = Number(rawAmt);
+        if (Number.isNaN(amountPaid) || amountPaid <= 0 || amountPaid > 500) {
+          vPay = setFieldError("cmdi_amount_paid", "err-cmdi_amount_paid", "Enter an amount between PHP 1.00 and PHP 500.00 maximum.");
+        } else {
+          paymentStatus = "Initial Downpayment Paid";
+        }
+      } else {
+        paymentStatus = "Unpaid (Pay at School Cashier)";
+        amountPaid = 0;
+      }
+
+      if (!vCampus || !vProg || !vYear || !vMob || !vGuard || !vPrev || !vPay) {
+        showToast("Please fix the highlighted enrollment or Cashier fields.", true);
         return;
       }
 
@@ -1975,35 +1787,7 @@ if (reqForm) {
       missingReqs = allReqBoxes.filter((cb) => !cb.checked).map((cb) => cb.value);
 
       if (missingReqs.length > 0 && !allowIncomplete) {
-        showToast("May kulang ka pang requirements! I-check lahat o i-tick ang 'May Kulang / To Follow'.", true);
-        return;
-      }
-
-      if (!photoFile) {
-        setFieldError("cmdi_doc_photo", "err-cmdi_doc_photo", "Required: Upload a photo of your document (e.g., Birth Certificate).");
-        showToast("Please upload a photo of your required document before queuing.", true);
-        return;
-      }
-
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = "Uploading document photo...";
-      }
-
-      try {
-        const formData = new FormData();
-        formData.append("file", photoFile);
-        const upRes = await fetch("/api/upload-doc", { method: "POST", body: formData });
-        const upData = await safeJson(upRes);
-        if (!upRes.ok || !upData.url) {
-          showToast(upData.error || "Failed to upload document photo.", true);
-          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Get My Queue Number"; }
-          return;
-        }
-        uploadedPhotoUrl = upData.url;
-      } catch {
-        showToast("Network error uploading document photo.", true);
-        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Get My Queue Number"; }
+        showToast("You have unchecked requirements. Please check all items or acknowledge the Pending Requirements box.", true);
         return;
       }
 
@@ -2015,19 +1799,23 @@ if (reqForm) {
         `Type: ${studentType}`,
         `Course: ${courseFlow}`,
         `Level: ${yearLevel}`,
-        `Scholar: ${isScholar ? "Yes (CARD Scholar / DepEd Voucher)" : "No"}`,
+        `Scholar: ${scholarshipType}`,
         `Contact: ${mobile} | Guardian: ${guardian}`,
         `Docs: ${checkedReqs.join("; ")}`,
       ];
       if (missingReqs.length > 0) parts.push(`MissingDocs: ${missingReqs.join("; ")}`);
       if (concernVal !== "None") parts.push(`Concern: ${concernVal}`);
-      parts.push(`DocLabel: ${docLabel}`, `Photo: ${uploadedPhotoUrl}`);
       if (extraNotes) parts.push(`Notes: ${extraNotes}`);
       finalNotes = parts.join(" || ");
     } else if (concernVal !== "None") {
       const parts = [`Type: ${studentType}`, `Concern: ${concernVal}`];
       if (extraNotes) parts.push(`Notes: ${extraNotes}`);
       finalNotes = parts.join(" || ");
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Scheduling...";
     }
 
     try {
@@ -2041,6 +1829,10 @@ if (reqForm) {
           transaction_type: txType,
           priority_level: priorityLevel,
           program: selectedProgram,
+          scholarship_type: scholarshipType,
+          payment_status: paymentStatus,
+          amount_paid: amountPaid,
+          or_number: orNumber,
           notes: finalNotes,
           checked_docs: checkedReqs,
           missing_docs: missingReqs,
@@ -2053,39 +1845,31 @@ if (reqForm) {
       }
 
       const r = data.record;
-      const smartWait = estimateSmartWaitMins(r.transaction_type, r.priority_level);
-      const waitInfo =
-        data.estimated_wait_text ||
-        (data.position && data.position.est_wait_mins !== undefined
-          ? `Estimated Wait: ~${data.position.est_wait_mins} mins`
-          : `Estimated Wait: ~${smartWait} mins`);
-
       const verifyCode = generateSmartVerifyCode(r, programCodeForTicket);
       const parsed = parseEnrollmentNotes(r.notes);
 
       document.getElementById("ticket-preview").innerHTML = `
         <div class="ticket-card">
+          <div class="subtext" style="font-weight:700;text-transform:uppercase;">Express Claim Code</div>
           <div class="ticket-q">${escapeHtml(r.queue_number)}</div>
           <div class="ticket-ref">Reference: <code>${escapeHtml(r.reference_number)}</code></div>
-          ${statusPill(r.status)}
-          <div><span class="wait-badge">${escapeHtml(waitInfo)}</span></div>
+          ${statusPill(r.status, r.pickup_claimed)}
+          <div><span class="wait-badge">${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date)} • ${escapeHtml(r.pickup_time)}</span></div>
           <div><span class="ticket-verify-code">${escapeHtml(verifyCode)}</span></div>
           <div class="ticket-barcode">${buildBarcodeSvg(verifyCode)}</div>
           <div class="ticket-details">
             <div><strong>Student:</strong> ${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</div>
-            <div><strong>Follow-Up Gmail:</strong> ${escapeHtml(r.followup_email)}</div>
+            <div><strong>Gmail:</strong> ${escapeHtml(r.followup_email)}</div>
             <div><strong>Service:</strong> ${escapeHtml(r.transaction_type)}</div>
-            ${parsed.course ? `<div><strong>Course / Level:</strong> ${escapeHtml(parsed.course)} (${escapeHtml(parsed.yearLevel)})</div>` : ""}
-            ${parsed.campus ? `<div><strong>Campus:</strong> ${escapeHtml(parsed.campus)}</div>` : ""}
-            ${parsed.concern ? `<div><strong>Concern:</strong> ${escapeHtml(parsed.concern)}</div>` : ""}
-            ${parsed.photoUrl ? `<div><strong>Uploaded Proof:</strong> ${escapeHtml(parsed.docLabel || "Document")} ✓</div>` : ""}
-            ${parsed.missingDocs.length > 0 ? `<div style="color: var(--red);"><strong>⚠ Kulang / To Follow:</strong> ${escapeHtml(parsed.missingDocs.join(", "))}</div>` : ""}
-            <div><strong>Priority:</strong> ${escapeHtml(r.priority_label)}</div>
-            <div><strong>Routed To:</strong> ${escapeHtml(data.routed_to || "Queue System")}</div>
-            <div><strong>Submitted:</strong> ${escapeHtml(r.created_at)}</div>
+            ${parsed.course ? `<div><strong>Program / Level:</strong> ${escapeHtml(parsed.course)} (${escapeHtml(parsed.yearLevel)})</div>` : ""}
+            <div><strong>Scholarship:</strong> ${escapeHtml(r.scholarship_type)}</div>
+            <div><strong>Cashier Initial Payment:</strong> ${escapeHtml(formatPeso(r.amount_paid))} (${escapeHtml(r.payment_status)})</div>
+            ${r.catchup_deadline ? `<div style="color: var(--red);"><strong>Catch-Up Deadline:</strong> ${escapeHtml(r.catchup_deadline)}</div>` : ""}
+            ${parsed.missingDocs.length > 0 ? `<div style="color: var(--red);"><strong>Pending Items:</strong> ${escapeHtml(parsed.missingDocs.join(", "))}</div>` : ""}
+            <div><strong>Registrar Hours:</strong> Monday – Saturday, 8:00 AM – 5:00 PM</div>
           </div>
           <div class="mt-12 no-print">
-            <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save Ticket Slip</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save Claim Pass</button>
           </div>
         </div>`;
 
@@ -2095,15 +1879,14 @@ if (reqForm) {
       }
 
       e.target.reset();
-      const previewWrap = document.getElementById("cmdi-photo-preview-wrap");
-      if (previewWrap) previewWrap.classList.add("hidden");
       updateStudentIdRequirement();
       toggleEnrollmentPanel();
       toggleConcernBox();
+      updateCashierControls();
       showToast(
         data.email_sent
-          ? `Issued ${r.queue_number}! ${data.email_detail || ""}`
-          : `Issued ${r.queue_number} (Email warning: ${data.email_detail || "not sent"})`,
+          ? `Claim Code ${r.queue_number} scheduled for ${r.pickup_day}, ${r.pickup_date}!`
+          : `Claim Code ${r.queue_number} scheduled (${data.email_detail || "Saved in tracker"})`,
         false
       );
       loadState();
@@ -2113,7 +1896,7 @@ if (reqForm) {
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = "Get My Queue Number";
+        submitBtn.textContent = "Submit & Get My Campus Schedule";
       }
     }
   });
@@ -2125,22 +1908,25 @@ async function runKioskLookup() {
   if (!input || !box) return;
   const q = input.value.trim();
   if (!q) {
-    box.innerHTML = `<span class="text-red">Enter a Queue Number, Reference #, or Student ID.</span>`;
+    box.innerHTML = `<span class="text-red">Enter a Claim Code, Reference #, or Student ID.</span>`;
     return;
   }
   try {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&method=hash`);
     const data = await safeJson(res);
     if (!res.ok || !data.results || data.results.length === 0) {
-      box.innerHTML = `<span class="text-red">No matching ticket found.</span>`;
+      box.innerHTML = `<span class="text-red">No matching claim pass found.</span>`;
       return;
     }
     box.innerHTML = data.results
       .map(
         (r) => `
       <div class="queue-item mt-12">
-        <div><strong>${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.transaction_type)}${r.window_name ? `<div class="subtext">Counter: ${escapeHtml(r.window_name)}</div>` : ""}</div>
-        ${statusPill(r.status)}
+        <div>
+          <strong>${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.transaction_type)}
+          ${r.pickup_day ? `<div class="subtext">Scheduled: ${escapeHtml(r.pickup_day)}, ${escapeHtml(r.pickup_date || "")} (${escapeHtml(r.pickup_time || "")})</div>` : ""}
+        </div>
+        ${statusPill(r.status, r.pickup_claimed)}
       </div>`
       )
       .join("");
@@ -2160,29 +1946,8 @@ if (kioskLookupInput) {
 }
 
 // =========================================================================
-// REGISTRAR ACTIONS: CALL NEXT, UPDATE STATUS, VERIFY DOCS, SEARCH, RESET
+// REGISTRAR / ADMIN ACTIONS (EXPRESS CODE LOOKUP, TRIAGE, MON-SAT, VERIFY)
 // =========================================================================
-const callNextBtn = document.getElementById("call-next-btn");
-if (callNextBtn) {
-  callNextBtn.addEventListener("click", async () => {
-    const windowSelect = document.getElementById("call-window-select");
-    const windowName = windowSelect ? windowSelect.value : "Window 1";
-    try {
-      const res = await fetch("/api/queue/call-next", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ window_name: windowName }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok) { showToast(data.error || "Action failed.", true); return; }
-      showToast(data.record ? `${data.message} [via ${data.source_structure}]` : "No waiting students in queue.", !data.record);
-      loadState();
-    } catch {
-      showToast("Failed to call next student.", true);
-    }
-  });
-}
-
 async function updateStatus(refNum, newStatus) {
   try {
     const res = await fetch(`/api/requests/${encodeURIComponent(refNum)}/status`, {
@@ -2199,14 +1964,44 @@ async function updateStatus(refNum, newStatus) {
     showToast("Failed to update transaction status.", true);
   }
 }
+
+async function toggleClaimed(refNum, claimed) {
+  try {
+    const res = await fetch(`/api/requests/${encodeURIComponent(refNum)}/pickup-claimed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ claimed }),
+    });
+    const data = await safeJson(res);
+    if (!res.ok) { showToast(data.error || "Update failed.", true); return; }
+    showToast(data.message || "Updated claim status!");
+    loadState();
+    loadSortedStudents();
+  } catch {
+    showToast("Failed to update claim status.", true);
+  }
+}
+
 window.updateStatus = updateStatus;
 window.openCheckInfoModal = openCheckInfoModal;
 
-async function submitAdminVerification(refNum, action, triggerBtn) {
+async function submitAdminVerification(refNum, action, triggerBtn, openNext = false) {
   const cbs = Array.from(document.querySelectorAll(".js-admin-req-cb"));
   const verifiedDocs = cbs.filter((c) => c.checked).map((c) => c.value);
   const missingDocs = cbs.filter((c) => !c.checked).map((c) => c.value);
   const remarks = document.getElementById("admin-verify-remarks")?.value.trim() || "";
+  const cashierVerified = Boolean(document.getElementById("adm-cashier-verified")?.checked);
+  const amountPaid = Number(document.getElementById("adm-amount-paid")?.value || 0);
+  const orNumber = document.getElementById("adm-or-number")?.value.trim() || "";
+  const pickupDay = document.getElementById("adm-pickup-day")?.value || "";
+  const pickupTime = document.getElementById("adm-pickup-time")?.value || "";
+  const catchupDeadline = document.getElementById("adm-catchup-deadline")?.value || "";
+  const pickupItems = document.getElementById("adm-pickup-items")?.value.trim() || "";
+
+  if (Number.isNaN(amountPaid) || amountPaid < 0 || amountPaid > 500) {
+    showToast("Cashier initial payment must be between PHP 0.00 and PHP 500.00 maximum.", true);
+    return;
+  }
 
   if (triggerBtn) triggerBtn.disabled = true;
 
@@ -2219,6 +2014,13 @@ async function submitAdminVerification(refNum, action, triggerBtn) {
         verified_docs: action === "complete" ? [...verifiedDocs, ...missingDocs] : verifiedDocs,
         missing_docs: action === "complete" ? [] : missingDocs,
         admin_remarks: remarks,
+        cashier_verified: action === "complete" ? true : cashierVerified,
+        amount_paid: amountPaid,
+        or_number: orNumber,
+        pickup_day: pickupDay,
+        pickup_time: pickupTime,
+        catchup_deadline: catchupDeadline,
+        pickup_items: pickupItems,
       }),
     });
     const data = await safeJson(res);
@@ -2228,9 +2030,20 @@ async function submitAdminVerification(refNum, action, triggerBtn) {
       return;
     }
     showToast(data.message || "Saved & notified student!", data.email_sent === false);
-    closeCheckInfoModal();
-    loadState();
+    await loadState();
     loadSortedStudents();
+
+    if (openNext && latestQueueState && Array.isArray(latestQueueState.transactions)) {
+      const nextPending = latestQueueState.transactions.find(
+        (t) => t.reference_number !== refNum && (t.status === "Waiting" || t.status === "Needs Follow-Up")
+      );
+      if (nextPending) {
+        openCheckInfoModal(nextPending.reference_number);
+        return;
+      }
+      showToast("All visible pending students have been reviewed!");
+    }
+    closeCheckInfoModal();
   } catch {
     showToast("Network error saving verification.", true);
     if (triggerBtn) triggerBtn.disabled = false;
@@ -2243,6 +2056,14 @@ document.addEventListener("click", (e) => {
     if (statusBtn.dataset.ref && statusBtn.dataset.status) updateStatus(statusBtn.dataset.ref, statusBtn.dataset.status);
     return;
   }
+  const claimBtn = e.target.closest(".js-toggle-claim-btn");
+  if (claimBtn) {
+    if (claimBtn.dataset.ref) {
+      toggleClaimed(claimBtn.dataset.ref, claimBtn.dataset.claimed === "1");
+      if (claimBtn.closest("#check-info-modal")) closeCheckInfoModal();
+    }
+    return;
+  }
   const modalStatusBtn = e.target.closest(".js-modal-status-btn");
   if (modalStatusBtn) {
     if (modalStatusBtn.dataset.ref && modalStatusBtn.dataset.status) {
@@ -2253,7 +2074,12 @@ document.addEventListener("click", (e) => {
   }
   const adminVerifyBtn = e.target.closest(".js-admin-verify-btn");
   if (adminVerifyBtn && adminVerifyBtn.dataset.ref && adminVerifyBtn.dataset.action) {
-    submitAdminVerification(adminVerifyBtn.dataset.ref, adminVerifyBtn.dataset.action, adminVerifyBtn);
+    submitAdminVerification(
+      adminVerifyBtn.dataset.ref,
+      adminVerifyBtn.dataset.action,
+      adminVerifyBtn,
+      adminVerifyBtn.dataset.next === "1"
+    );
     return;
   }
   const checkInfoBtn = e.target.closest(".js-check-info-btn");
@@ -2268,7 +2094,7 @@ async function runRegistrarSearch() {
   if (!input || !methodEl || !resBox || !badge) return;
 
   const q = input.value.trim();
-  if (!q) { showToast("Enter a Reference #, Queue #, or Student ID.", true); return; }
+  if (!q) { showToast("Enter a Claim Code (Q-XXXX), Reference #, or Student ID.", true); return; }
 
   try {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&method=${encodeURIComponent(methodEl.value)}`);
@@ -2285,15 +2111,27 @@ async function runRegistrarSearch() {
         : results
             .map(
               (r) => `
-      <div class="queue-item">
-        <div>
-          <strong>${escapeHtml(r.queue_number)}</strong> (<code>${escapeHtml(r.reference_number)}</code>) —
-          ${escapeHtml(r.student_name)} [${escapeHtml(r.student_id)}]
-          <div class="subtext">${escapeHtml(r.transaction_type)} • ${escapeHtml(r.created_at)}</div>
+      <div class="express-result-card mt-12">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <strong style="font-size:1.05rem;color:var(--navy);">${escapeHtml(r.queue_number)}</strong> —
+            <strong>${escapeHtml(r.student_name)}</strong> (${escapeHtml(r.student_id)})
+          </div>
+          ${statusPill(r.status, r.pickup_claimed)}
         </div>
-        <div class="btn-group">
-          ${statusPill(r.status)}
-          <button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info</button>
+        <div class="subtext">
+          ${escapeHtml(r.program || "—")} • ${escapeHtml(r.transaction_type)} •
+          Scholarship: <strong>${escapeHtml(r.scholarship_type || "Not Scholar")}</strong> •
+          Cashier: <strong>${formatPeso(r.amount_paid)} ${r.cashier_verified ? "(Verified)" : "(Pending)"}</strong>
+        </div>
+        <div class="subtext">
+          Campus Schedule: <strong>${escapeHtml(r.pickup_day ? `${r.pickup_day}, ${r.pickup_date} (${r.pickup_time})` : "Unscheduled")}</strong> •
+          Release: <strong>${escapeHtml(r.pickup_items || "COR & School ID")}</strong>
+        </div>
+        <div class="btn-group mt-4">
+          <button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(r.reference_number)}">Check Info / Verify</button>
+          ${r.status !== "Completed" && r.status !== "Cancelled" ? `<button type="button" class="btn btn-success btn-sm js-status-btn" data-ref="${escapeHtml(r.reference_number)}" data-status="Completed">Quick Complete</button>` : ""}
+          ${r.status === "Completed" && !r.pickup_claimed ? `<button type="button" class="btn btn-primary btn-sm js-toggle-claim-btn" data-ref="${escapeHtml(r.reference_number)}" data-claimed="1">Mark COR Claimed ✓</button>` : ""}
         </div>
       </div>`
             )
@@ -2313,27 +2151,90 @@ if (regSearchInput) {
   });
 }
 
+document.querySelectorAll("#triage-pill-row .triage-pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    document.querySelectorAll("#triage-pill-row .triage-pill").forEach((p) => p.classList.remove("active"));
+    pill.classList.add("active");
+    activeTriage = pill.dataset.triage || "ALL";
+    loadState();
+  });
+});
+
+document.querySelectorAll("#pickup-day-strip .pickup-day-pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    document.querySelectorAll("#pickup-day-strip .pickup-day-pill").forEach((p) => p.classList.remove("active"));
+    pill.classList.add("active");
+    activePickupDay = pill.dataset.day || "ALL";
+    loadState();
+  });
+});
+
 ["filter-status", "filter-type", "sort-by", "sort-order"].forEach((id) => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("change", loadState);
 });
 
+const regTableSearch = document.getElementById("reg-table-search");
+if (regTableSearch) regTableSearch.addEventListener("input", loadState);
+
+const batchScheduleBtn = document.getElementById("batch-schedule-btn");
+if (batchScheduleBtn) {
+  batchScheduleBtn.addEventListener("click", async () => {
+    batchScheduleBtn.disabled = true;
+    try {
+      const res = await fetch("/api/requests/batch-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await safeJson(res);
+      showToast(res.ok ? (data.message || "Balanced across Monday–Saturday!") : (data.error || "Scheduling failed."), !res.ok);
+      if (res.ok) loadState();
+    } catch {
+      showToast("Network error scheduling records.", true);
+    } finally {
+      batchScheduleBtn.disabled = false;
+    }
+  });
+}
+
+async function handleSeedDemo(btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/demo/seed", { method: "POST" });
+    const data = await safeJson(res);
+    showToast(res.ok ? (data.message || "Loaded 200 Demo NPCs!") : (data.error || "Failed."), !res.ok);
+    if (res.ok) {
+      await loadState();
+      await loadSortedStudents();
+    }
+  } catch {
+    showToast("Network error loading sample students.", true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+["seed-demo-students-btn", "seed-demo-reg-btn"].forEach((id) => {
+  const btn = document.getElementById(id);
+  if (btn) btn.addEventListener("click", () => handleSeedDemo(btn));
+});
+
 const resetBtn = document.getElementById("reset-demo-btn");
 if (resetBtn) {
   resetBtn.addEventListener("click", async () => {
-    if (!confirm("Clear all registrar transactions and reset queues?")) return;
+    if (!confirm("Clear all enrollment and transaction records?")) return;
     try {
       const res = await fetch("/api/demo/reset", { method: "POST" });
       const data = await safeJson(res);
       if (!res.ok) { showToast(data.error || "Reset failed.", true); return; }
-      announcedServingKeys.clear();
       recordsCacheByRef.clear();
       currentTrackerRef = null;
-      showToast(data.message || "Queue cleared.");
+      showToast(data.message || "All records cleared.");
       loadState();
       loadSortedStudents();
     } catch {
-      showToast("Failed to reset queue.", true);
+      showToast("Failed to reset records.", true);
     }
   });
 }
@@ -2516,3 +2417,4 @@ setInterval(() => {
     loadSortedStudents();
   }
 }, 5000);
+
