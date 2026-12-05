@@ -2,9 +2,9 @@
 <html lang="en" class="auth-html">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sign In — EnrollEase</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='7') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='8') }}" />
 </head>
 <body class="auth-body page-fade">
   <div class="auth-bg-orbs" aria-hidden="true">
@@ -48,7 +48,7 @@
         <form id="student-signin-form" class="form-stack" novalidate>
           <div class="form-group">
             <label for="signin-email">Email Address *</label>
-            <input type="email" id="signin-email" placeholder="e.g., juan@student.edu" required />
+            <input type="email" id="signin-email" placeholder="e.g., juan@gmail.com" required />
             <small class="field-error" id="err-signin-email"></small>
           </div>
 
@@ -61,14 +61,6 @@
           <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">Sign In</button>
         </form>
 
-        <!-- 1-TAP DEMO SANDBOX ACCOUNT (ISOLATED FROM REAL ACCOUNTS) -->
-        <div class="demo-account-box">
-          <div style="font-weight: 700; margin-bottom: 6px;">Demo Sandbox (Separate from Real Accounts)</div>
-          <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="student" style="width: 100%;">
-            Try Demo Student Sandbox (student@enrollease.edu)
-          </button>
-        </div>
-
         <div class="auth-divider"><span>OR</span></div>
 
         <a href="/auth/google" id="google-login-link" class="google-btn">
@@ -78,37 +70,37 @@
             <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
             <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
           </svg>
-          <span>Continue with Google (Real Account)</span>
+          <span>Continue with Google</span>
         </a>
       </div>
 
       <!-- 2. SIGN UP -->
       <form id="signup-form" class="form-stack auth-panel" novalidate>
-        <div class="demo-account-box">
-          Create a real student account to pre-enroll online and receive your campus schedule &amp; Claim Code. <strong>Student ID is optional.</strong>
+        <div class="auth-info-box">
+          Create your student account to pre-enroll online and receive your campus schedule and Claim Code.
         </div>
 
         <div class="form-group">
-          <label for="signup-name">Full Name * (Letters only)</label>
+          <label for="signup-name">Full Name *</label>
           <input type="text" id="signup-name" placeholder="e.g., Dela Cruz, Jose R." required />
           <small class="field-error" id="err-signup-name"></small>
         </div>
 
         <div class="form-group">
           <label for="signup-email">Email Address *</label>
-          <input type="email" id="signup-email" placeholder="e.g., jose@student.edu" required />
+          <input type="email" id="signup-email" placeholder="e.g., jose@gmail.com" required />
           <small class="field-error" id="err-signup-email"></small>
         </div>
 
         <div class="form-group">
           <label for="signup-student-id">Student ID (Optional)</label>
-          <input type="text" id="signup-student-id" placeholder="Optional (e.g., 2025-00410)" />
+          <input type="text" id="signup-student-id" placeholder="e.g., 2025-00410" />
           <small class="field-error" id="err-signup-student-id"></small>
         </div>
 
         <div class="form-group">
-          <label for="signup-password">Password * (min. 6 characters)</label>
-          <input type="password" id="signup-password" placeholder="Create a password" minlength="6" required />
+          <label for="signup-password">Password *</label>
+          <input type="password" id="signup-password" placeholder="At least 6 characters" minlength="6" required />
           <small class="field-error" id="err-signup-password"></small>
         </div>
 
@@ -147,8 +139,8 @@
     <div class="modal-card" style="max-width: 440px;">
       <div class="modal-header">
         <div>
-          <h2 id="login-staff-title">Restricted Staff &amp; Admin Portal</h2>
-          <p class="subtext">PIN authentication required</p>
+          <h2 id="login-staff-title">Staff &amp; Administrator Portal</h2>
+          <p class="subtext">Authorized personnel access</p>
         </div>
         <button type="button" id="close-login-staff-btn" class="btn btn-secondary btn-sm">Close</button>
       </div>
@@ -172,7 +164,7 @@
 
           <div class="form-group">
             <label for="login-staff-email">Staff / Admin Email</label>
-            <input type="email" id="login-staff-email" placeholder="e.g., admin@enrollease.edu" />
+            <input type="email" id="login-staff-email" placeholder="e.g., registrar@enrollease.edu" />
           </div>
 
           <div class="form-group">
@@ -180,7 +172,7 @@
             <input type="password" id="login-staff-password" placeholder="Enter password" />
           </div>
 
-          <button type="submit" class="btn btn-primary btn-lg">Verify PIN &amp; Sign In</button>
+          <button type="submit" class="btn btn-primary btn-lg">Sign In</button>
         </form>
       </div>
     </div>
@@ -229,30 +221,6 @@
       errorBox.textContent = "";
       errorBox.classList.add("hidden");
     }
-
-    document.querySelectorAll(".js-demo-login").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        clearAuthError();
-        btn.disabled = true;
-        try {
-          const res = await fetch("/auth/demo-login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ role: "student" }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            showAuthError(data.error || "Demo login failed.");
-            btn.disabled = false;
-            return;
-          }
-          navigateWithFade(data.redirect || "/");
-        } catch {
-          showAuthError("Network error during demo login.");
-          btn.disabled = false;
-        }
-      });
-    });
 
     const staffModal = document.getElementById("login-staff-modal");
     const openStaffBtn = document.getElementById("open-login-staff-btn");
@@ -340,7 +308,7 @@
     function isValidHumanName(val) {
       const s = val.trim();
       if (s.length < 3) return "Full name must be at least 3 characters.";
-      if (/\d/.test(s)) return "Full name must NOT contain numbers.";
+      if (/\d/.test(s)) return "Full name must not contain numbers.";
       if (!/^[A-Za-zÀ-ÿÑñ\s.,'-]+$/.test(s)) return "Only letters, spaces, commas, periods, and hyphens are allowed.";
       if ((s.match(/[A-Za-zÀ-ÿÑñ]/g) || []).length < 2) return "Please enter a valid full name.";
       return "";
