@@ -1,4 +1,4 @@
-/* app.js - Frontend Controller for EnrollEase */
+/* app.js - Frontend Controller for EnrollEase (Desktop + GCash Mobile + Sorted Students) */
 
 window.addEventListener("load", () => {
   const splash = document.getElementById("splash-screen");
@@ -14,7 +14,7 @@ function navigateWithFade(url) {
 
 // Click Ripple Animation
 document.addEventListener("pointerdown", (e) => {
-  const target = e.target.closest(".btn, .tab-btn, .btn-logout");
+  const target = e.target.closest(".btn, .tab-btn, .btn-logout, .gcash-quick-btn, .mnav-btn, .level-pill");
   if (!target || target.disabled) return;
   const rect = target.getBoundingClientRect();
   const size = Math.max(rect.width, rect.height);
@@ -76,7 +76,7 @@ function priorityPill(level) {
 }
 
 // =========================================================================
-// IN-SYSTEM ADMIN / STAFF LOGIN MODAL
+// IN-SYSTEM ADMIN / STAFF / DEMO LOGIN MODAL
 // =========================================================================
 function openStaffLoginModal() {
   const modal = document.getElementById("staff-login-modal");
@@ -99,11 +99,36 @@ function closeStaffLoginModal() {
   }
 }
 
-const openStaffBtn = document.getElementById("open-staff-login-btn");
-if (openStaffBtn) openStaffBtn.addEventListener("click", openStaffLoginModal);
+["open-staff-login-btn", "mobile-staff-btn", "mnav-staff-btn"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("click", openStaffLoginModal);
+});
 
 const closeStaffBtn = document.getElementById("close-staff-login-btn");
 if (closeStaffBtn) closeStaffBtn.addEventListener("click", closeStaffLoginModal);
+
+document.querySelectorAll(".js-modal-demo").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const res = await fetch("/auth/demo-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: btn.dataset.role }),
+      });
+      const data = await safeJson(res);
+      if (!res.ok) {
+        showToast(data.error || "Demo switch failed.", true);
+        btn.disabled = false;
+        return;
+      }
+      navigateWithFade(data.redirect || "/");
+    } catch {
+      showToast("Network error switching demo account.", true);
+      btn.disabled = false;
+    }
+  });
+});
 
 const toggleStaffCodeBtn = document.getElementById("toggle-staff-code-btn");
 const staffAccessCodeInput = document.getElementById("staff-access-code");
@@ -558,12 +583,12 @@ function openCheckInfoModal(refNumber) {
         <div class="info-kv"><span>Reference Code</span><code>${escapeHtml(r.reference_number)}</code></div>
         <div class="info-kv"><span>Student Name</span><strong>${escapeHtml(r.student_name)}</strong></div>
         <div class="info-kv"><span>Student ID</span><strong>${escapeHtml(r.student_id)}</strong></div>
+        <div class="info-kv"><span>Level / Program</span><strong>${escapeHtml(r.education_level || "—")} • ${escapeHtml(r.program || "—")}</strong></div>
         <div class="info-kv"><span>Follow-Up Gmail</span><strong>${escapeHtml(r.followup_email || "—")}</strong></div>
         <div class="info-kv"><span>Service Type</span><strong>${escapeHtml(r.transaction_type)}</strong></div>
         <div class="info-kv"><span>Counter Window</span><strong>${escapeHtml(r.window_name || "Not Assigned")}</strong></div>
         <div class="info-kv"><span>Priority Lane</span><div>${priorityPill(r.priority_level)}</div></div>
         <div class="info-kv"><span>Current Status</span><div>${statusPill(r.status)}</div></div>
-        <div class="info-kv"><span>Submitted At</span><strong>${escapeHtml(r.created_at)}</strong></div>
       </div>
     </div>
     ${enrollmentHtml}
@@ -892,7 +917,9 @@ if (trackerFollowupForm) {
       }
     }
   });
-}// =========================================================================
+}
+
+// =========================================================================
 // VOICE ANNOUNCEMENT CONTROLLER
 // =========================================================================
 let voiceEnabled = true;
@@ -942,39 +969,205 @@ function syncServingAnnouncements(currentlyServing = []) {
 }
 
 // =========================================================================
-// TAB SWITCHING & MAIN STATE LOADER
+// UNIFIED TAB SWITCHING (DESKTOP TABS + GCASH MOBILE NAV)
 // =========================================================================
 let tabSwitchTimer = null;
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (btn.classList.contains("active")) return;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
+function switchToTab(targetTab) {
+  const nextPanel = document.getElementById(`tab-${targetTab}`);
+  if (!nextPanel) return;
 
-    const currentPanel = document.querySelector(".tab-panel.active");
-    const targetTab = btn.dataset.tab;
-    const nextPanel = document.getElementById(`tab-${targetTab}`);
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === targetTab);
+  });
+  document.querySelectorAll(".mnav-btn[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === targetTab);
+  });
 
-    if (tabSwitchTimer) clearTimeout(tabSwitchTimer);
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("fading-out"));
+  const currentPanel = document.querySelector(".tab-panel.active");
+  if (currentPanel === nextPanel) {
+    if (targetTab === "sorted") loadSortedStudents();
+    return;
+  }
 
-    const afterSwitch = () => (targetTab === "admin" ? loadAdminUsers() : loadState());
+  if (tabSwitchTimer) clearTimeout(tabSwitchTimer);
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("fading-out"));
 
-    if (currentPanel && currentPanel !== nextPanel) {
-      currentPanel.classList.remove("active");
-      currentPanel.classList.add("fading-out");
-      tabSwitchTimer = setTimeout(() => {
-        currentPanel.classList.remove("fading-out");
-        if (nextPanel) nextPanel.classList.add("active");
-        afterSwitch();
-      }, 180);
-    } else if (nextPanel) {
+  const afterSwitch = () => {
+    if (targetTab === "admin") loadAdminUsers();
+    else if (targetTab === "sorted") loadSortedStudents();
+    else loadState();
+  };
+
+  if (currentPanel && currentPanel !== nextPanel) {
+    currentPanel.classList.remove("active");
+    currentPanel.classList.add("fading-out");
+    tabSwitchTimer = setTimeout(() => {
+      currentPanel.classList.remove("fading-out");
       nextPanel.classList.add("active");
       afterSwitch();
+    }, 180);
+  } else {
+    nextPanel.classList.add("active");
+    afterSwitch();
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchToTab(btn.dataset.tab));
+});
+document.querySelectorAll(".js-mobile-nav").forEach((btn) => {
+  btn.addEventListener("click", () => switchToTab(btn.dataset.tab));
+});
+
+// =========================================================================
+// SORTED STUDENTS DIRECTORY (COLLEGE PROGRAMS / SHS / JHS)
+// =========================================================================
+let activeSortedLevel = "ALL";
+
+async function loadSortedStudents() {
+  const container = document.getElementById("sorted-directory-container");
+  if (!container) return;
+
+  const progFilterEl = document.getElementById("sorted-program-filter");
+  const orderEl = document.getElementById("sorted-order-select");
+  const searchEl = document.getElementById("sorted-search-input");
+  const badgeEl = document.getElementById("sorted-total-badge");
+
+  const params = new URLSearchParams({
+    level: activeSortedLevel,
+    program: progFilterEl ? progFilterEl.value : "ALL",
+    q: searchEl ? searchEl.value.trim() : "",
+    order: orderEl ? orderEl.value : "asc",
+  });
+
+  try {
+    const res = await fetch(`/api/sorted-students?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await safeJson(res);
+
+    if (badgeEl) badgeEl.textContent = `${data.total ?? 0} Students`;
+
+    // Populate program filter dropdown based on level
+    if (progFilterEl && data.programs_by_level) {
+      const currentVal = progFilterEl.value;
+      let progList = [];
+      if (activeSortedLevel === "ALL") {
+        Object.values(data.programs_by_level).forEach((arr) => progList.push(...arr));
+      } else {
+        progList = data.programs_by_level[activeSortedLevel] || [];
+      }
+      const uniqueProgs = Array.from(new Set(progList));
+      progFilterEl.innerHTML =
+        `<option value="ALL">All Programs / Strands</option>` +
+        uniqueProgs.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+      if (uniqueProgs.includes(currentVal)) progFilterEl.value = currentVal;
     }
+
+    const grouped = data.grouped || {};
+    const levels = Object.keys(grouped);
+    if (levels.length === 0) {
+      container.innerHTML = `<div class="empty-cell">No students found for this level/program filter.</div>`;
+      return;
+    }
+
+    let html = "";
+    levels.forEach((lvl) => {
+      const progs = grouped[lvl];
+      const lvlCount = Object.values(progs).reduce((sum, arr) => sum + arr.length, 0);
+      html += `
+        <div class="sorted-level-block">
+          <div class="sorted-level-header">
+            <span>🎓 ${escapeHtml(lvl)}</span>
+            <span class="pill pill-blue">${lvlCount} Total</span>
+          </div>
+      `;
+      Object.keys(progs).forEach((prog) => {
+        const list = progs[prog];
+        html += `
+          <div class="sorted-prog-header">
+            <strong>${escapeHtml(prog)}</strong>
+            <span>${list.length} student(s)</span>
+          </div>
+          <div class="sorted-prog-list">
+            ${list
+              .map(
+                (st, idx) => `
+              <div class="queue-item">
+                <div>
+                  <strong>${idx + 1}. ${escapeHtml(st.student_name)}</strong>
+                  <div class="subtext">
+                    <code>${escapeHtml(st.queue_number)}</code> • ID: ${escapeHtml(st.student_id)} • ${escapeHtml(st.transaction_type)}
+                    ${st.window_name ? ` • <strong>${escapeHtml(st.window_name)}</strong>` : ""}
+                  </div>
+                </div>
+                <div class="btn-group">
+                  ${statusPill(st.status)}
+                  ${
+                    data.is_staff
+                      ? `<button type="button" class="btn btn-outline btn-sm js-check-info-btn" data-ref="${escapeHtml(st.reference_number)}">Info</button>`
+                      : ""
+                  }
+                </div>
+              </div>`
+              )
+              .join("")}
+          </div>
+        `;
+      });
+      html += `</div>`;
+    });
+
+    container.innerHTML = html;
+  } catch (err) {
+    console.error("Failed to load sorted directory:", err);
+  }
+}
+
+document.querySelectorAll("#sorted-level-pills .level-pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    document.querySelectorAll("#sorted-level-pills .level-pill").forEach((p) => p.classList.remove("active"));
+    pill.classList.add("active");
+    activeSortedLevel = pill.dataset.level || "ALL";
+    const pf = document.getElementById("sorted-program-filter");
+    if (pf) pf.value = "ALL";
+    loadSortedStudents();
   });
 });
 
+["sorted-program-filter", "sorted-order-select"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", loadSortedStudents);
+});
+
+const sortedSearchInput = document.getElementById("sorted-search-input");
+if (sortedSearchInput) {
+  sortedSearchInput.addEventListener("input", loadSortedStudents);
+}
+
+const seedDemoBtn = document.getElementById("seed-demo-students-btn");
+if (seedDemoBtn) {
+  seedDemoBtn.addEventListener("click", async () => {
+    seedDemoBtn.disabled = true;
+    try {
+      const res = await fetch("/api/demo/seed", { method: "POST" });
+      const data = await safeJson(res);
+      showToast(res.ok ? (data.message || "Sample students loaded!") : (data.error || "Failed."), !res.ok);
+      if (res.ok) {
+        await loadState();
+        await loadSortedStudents();
+      }
+    } catch {
+      showToast("Network error loading sample students.", true);
+    } finally {
+      seedDemoBtn.disabled = false;
+    }
+  });
+}
+
+// =========================================================================
+// MAIN STATE LOADER
+// =========================================================================
 let latestQueueState = null;
 
 async function loadState() {
@@ -1007,6 +1200,14 @@ async function loadState() {
       if (r && r.reference_number) recordsCacheByRef.set(r.reference_number, r);
     });
 
+    const mobileServingEl = document.getElementById("mobile-now-serving");
+    if (mobileServingEl) {
+      const servingList = data.currently_serving || [];
+      mobileServingEl.textContent = servingList.length
+        ? servingList.slice(0, 2).map((s) => `${s.queue_number}${s.window_name ? " (" + s.window_name + ")" : ""}`).join(" • ")
+        : "Waiting for next call";
+    }
+
     syncServingAnnouncements(data.currently_serving || []);
     renderStudentEnrollmentTracker(data);
     renderMonitor(data);
@@ -1035,7 +1236,7 @@ function renderMonitor(data) {
       <div class="serving-item">
         <div class="serving-q">${escapeHtml(r.queue_number)}</div>
         <strong>${escapeHtml(r.student_name)}${r.student_id && r.student_id !== "N/A" ? ` (${escapeHtml(r.student_id)})` : ""}</strong>
-        <span>${escapeHtml(r.transaction_type)}</span>
+        <span>${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</span>
         <div class="btn-group">
           ${r.window_name ? `<span class="pill pill-green">${escapeHtml(r.window_name)}</span>` : ""}
           ${priorityPill(r.priority_level)}
@@ -1054,7 +1255,7 @@ function renderMonitor(data) {
             .map(
               (r) => `
         <div class="queue-item">
-          <div><strong>${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}</div></div>
+          <div><strong>${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</div></div>
           ${priorityPill(r.priority_level)}
         </div>`
             )
@@ -1074,7 +1275,7 @@ function renderMonitor(data) {
             .map(
               (r, idx) => `
         <div class="queue-item">
-          <div><strong>#${idx + 1} • ${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}</div></div>
+          <div><strong>#${idx + 1} • ${escapeHtml(r.queue_number)}</strong> — ${escapeHtml(r.student_name)}<div class="subtext">${escapeHtml(r.transaction_type)}${r.program ? ` • ${escapeHtml(r.program)}` : ""}</div></div>
           <span class="pill pill-blue">Waiting</span>
         </div>`
             )
@@ -1142,7 +1343,7 @@ function renderRegistrar(data) {
       const missingCount = (r.missing_docs && r.missing_docs.length) || info.missingDocs.length;
       const followupPhotosCount = (r.followup_photos && r.followup_photos.length) || 0;
       const badges = [];
-      if (info.course) badges.push(`<span class="pill pill-blue">${escapeHtml(info.course)}</span>`);
+      if (info.course || r.program) badges.push(`<span class="pill pill-blue">${escapeHtml(info.course || r.program)}</span>`);
       if (info.photoUrl) badges.push(`<span class="pill pill-green">📷 Photo</span>`);
       if (followupPhotosCount > 0) badges.push(`<span class="pill pill-blue">📎 ${followupPhotosCount} Follow-Up</span>`);
       if (missingCount > 0) badges.push(`<span class="pill pill-red">⚠ ${missingCount} Kulang</span>`);
@@ -1473,6 +1674,7 @@ if (reqForm) {
     const finalStudentId = rawSid || "N/A";
     let finalNotes = extraNotes;
     let programCodeForTicket = "REG";
+    let selectedProgram = "";
     let uploadedPhotoUrl = "";
     let docLabel = "";
     let checkedReqs = [];
@@ -1545,6 +1747,7 @@ if (reqForm) {
       }
 
       programCodeForTicket = program;
+      selectedProgram = program;
       const courseFlow = studentType === "Shiftee" ? `SHIFT: ${prevProgram} -> ${program}` : program;
       const parts = [
         `Campus: ${campus}`,
@@ -1576,6 +1779,7 @@ if (reqForm) {
           followup_email: followupEmail,
           transaction_type: txType,
           priority_level: priorityLevel,
+          program: selectedProgram,
           notes: finalNotes,
           checked_docs: checkedReqs,
           missing_docs: missingReqs,
@@ -1642,6 +1846,7 @@ if (reqForm) {
         false
       );
       loadState();
+      loadSortedStudents();
     } catch {
       showToast("Network error while submitting request.", true);
     } finally {
@@ -1728,6 +1933,7 @@ async function updateStatus(refNum, newStatus) {
     if (!res.ok) { showToast(data.error || "Update failed.", true); return; }
     showToast(data.message || `Updated to ${newStatus}`, data.email_sent === false);
     loadState();
+    loadSortedStudents();
   } catch {
     showToast("Failed to update transaction status.", true);
   }
@@ -1741,9 +1947,7 @@ async function submitAdminVerification(refNum, action, triggerBtn) {
   const missingDocs = cbs.filter((c) => !c.checked).map((c) => c.value);
   const remarks = document.getElementById("admin-verify-remarks")?.value.trim() || "";
 
-  if (triggerBtn) {
-    triggerBtn.disabled = true;
-  }
+  if (triggerBtn) triggerBtn.disabled = true;
 
   try {
     const res = await fetch(`/api/requests/${encodeURIComponent(refNum)}/verify`, {
@@ -1765,6 +1969,7 @@ async function submitAdminVerification(refNum, action, triggerBtn) {
     showToast(data.message || "Saved & notified student!", data.email_sent === false);
     closeCheckInfoModal();
     loadState();
+    loadSortedStudents();
   } catch {
     showToast("Network error saving verification.", true);
     if (triggerBtn) triggerBtn.disabled = false;
@@ -1865,6 +2070,7 @@ if (resetBtn) {
       currentTrackerRef = null;
       showToast(data.message || "Queue cleared.");
       loadState();
+      loadSortedStudents();
     } catch {
       showToast("Failed to reset queue.", true);
     }
@@ -2041,5 +2247,11 @@ document.addEventListener("click", async (e) => {
 
 // INITIAL LOAD + 5s AUTO-REFRESH
 loadState();
+loadSortedStudents();
 if (document.getElementById("admin-users-tbody")) loadAdminUsers();
-setInterval(loadState, 5000);
+setInterval(() => {
+  loadState();
+  if (document.getElementById("tab-sorted")?.classList.contains("active")) {
+    loadSortedStudents();
+  }
+}, 5000);
