@@ -1358,3 +1358,274 @@ input:focus, select:focus, textarea:focus {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
 }
+/* ======================================================================= */
+/* UPGRADE: EE SVG LOGO, DEMO BUTTONS, SORTED DIRECTORY & GCASH MOBILE UI  */
+/* ======================================================================= */
+.brand-logo-img {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #fff;
+  padding: 2px;
+  box-shadow: 0 4px 12px rgba(6, 22, 71, 0.28);
+  flex-shrink: 0;
+}
+
+.auth-logo-img {
+  width: 54px;
+  height: 54px;
+  animation: floatBadge 3.2s ease-in-out infinite;
+}
+
+.splash-logo-img {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: #fff;
+  padding: 3px;
+  box-shadow: 0 12px 32px rgba(234, 108, 0, 0.42);
+  margin-bottom: 4px;
+}
+
+.demo-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+/* Sorted Students Directory (College / SHS / JHS / Programs) */
+.level-pill-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+.level-pill-row::-webkit-scrollbar { display: none; }
+
+.level-pill {
+  border: 1.5px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.level-pill.active {
+  background: linear-gradient(135deg, var(--navy) 0%, var(--blue) 100%);
+  color: #fff;
+  border-color: var(--navy);
+}
+
+.sorted-level-block {
+  margin-bottom: 20px;
+}
+
+.sorted-level-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: var(--sky);
+  border-radius: 12px;
+  font-weight: 800;
+  color: var(--navy-dark);
+  margin-bottom: 10px;
+}
+
+.sorted-prog-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 12px;
+  margin: 10px 0 6px;
+  background: #fffaf5;
+  border-left: 4px solid var(--orange-bright);
+  border-radius: 8px;
+  font-size: 0.86rem;
+  color: var(--navy-dark);
+}
+.sorted-prog-header span {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.sorted-prog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Hide Mobile GCash Hub & Bottom Nav on Desktop */
+.gcash-mobile-hub,
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* ======================================================================= */
+/* GCASH-STYLE MOBILE UI (AUTO-ACTIVE KAPAG NAKA-CP / TABLET <= 768px)     */
+/* ======================================================================= */
+@media (max-width: 768px) {
+  body {
+    background: #f1f5f9;
+    padding-bottom: 84px;
+  }
+
+  .topbar {
+    border-bottom: none;
+    padding: 14px 0 46px;
+    border-bottom-left-radius: 26px;
+    border-bottom-right-radius: 26px;
+    box-shadow: 0 10px 24px rgba(10, 36, 114, 0.22);
+  }
+
+  .brand h1 { font-size: 1.15rem; }
+  .brand p { font-size: 0.72rem; }
+  .brand-logo-img { width: 42px; height: 42px; }
+
+  .user-chip {
+    padding: 4px 9px;
+    font-size: 0.74rem;
+  }
+  .btn-logout,
+  #open-staff-login-btn {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+  }
+
+  /* GCash Floating Hub */
+  .gcash-mobile-hub {
+    display: block;
+    margin: -34px 14px 12px;
+    position: relative;
+    z-index: 15;
+  }
+
+  .gcash-status-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 6px 8px;
+    color: #fff;
+  }
+  .gcash-status-strip small {
+    display: block;
+    font-size: 0.65rem;
+    letter-spacing: 0.7px;
+    opacity: 0.85;
+    font-weight: 700;
+  }
+  .gcash-status-strip strong {
+    font-size: 0.96rem;
+    font-weight: 800;
+  }
+
+  .gcash-action-card {
+    background: #ffffff;
+    border-radius: 20px;
+    padding: 12px 8px;
+    box-shadow: 0 10px 26px rgba(10, 36, 114, 0.12);
+    border: 1px solid rgba(226, 232, 240, 0.8);
+  }
+
+  .gcash-quick-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .gcash-quick-btn {
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 2px;
+    border-radius: 14px;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .gcash-ico {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+  }
+  .gi-blue { background: #e8f1ff; }
+  .gi-orange { background: #fff1e6; }
+  .gi-green { background: #dcfce7; }
+  .gi-navy { background: #e0e7ff; }
+
+  /* Hide desktop sticky tab bar on mobile */
+  .nav-tabs {
+    display: none;
+  }
+
+  .main-content {
+    padding-top: 8px;
+    padding-bottom: 24px;
+  }
+
+  .card {
+    border-radius: 18px;
+    padding: 16px;
+  }
+
+  .stats-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Sticky GCash-style Bottom Navigation */
+  .mobile-bottom-nav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #ffffff;
+    border-top: 1px solid var(--border);
+    justify-content: space-around;
+    padding: 7px 4px calc(7px + env(safe-area-inset-bottom));
+    z-index: 40;
+    box-shadow: 0 -6px 22px rgba(10, 36, 114, 0.08);
+  }
+
+  .mnav-btn {
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    color: var(--muted);
+    font-family: inherit;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  .mnav-btn span { font-size: 1.2rem; line-height: 1.1; }
+  .mnav-btn small { font-size: 0.68rem; }
+  .mnav-btn.active {
+    color: var(--blue);
+  }
+
+  .footer {
+    margin-bottom: 10px;
+    font-size: 0.74rem;
+  }
+}
