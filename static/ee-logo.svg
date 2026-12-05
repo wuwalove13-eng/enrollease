@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="outerGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff8a00" />
+      <stop offset="55%" stop-color="#f56200" />
+      <stop offset="100%" stop-color="#d84300" />
+    </linearGradient>
+    <linearGradient id="innerGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#ff9314" />
+      <stop offset="50%" stop-color="#f36800" />
+      <stop offset="100%" stop-color="#de4c00" />
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#5c1d00" flood-opacity="0.35" />
+    </filter>
+    <clipPath id="outerClip">
+      <circle cx="256" cy="256" r="244" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#outerClip)">
+    <circle cx="256" cy="256" r="244" fill="url(#outerGrad)" />
+    <path d="M 40 160 Q 256 40 480 200 L 512 0 L 0 0 Z" fill="#ffffff" opacity="0.06" />
+    <path d="M 0 360 Q 220 260 512 390 L 512 512 L 0 512 Z" fill="#8f2900" opacity="0.14" />
+
+    <path d="M 412 52 C 470 110, 495 170, 488 228 L 430 200 C 434 156, 416 112, 376 74 Z" fill="#0d2b6b" />
+    <path d="M 442 74 C 482 124, 498 176, 492 224 L 468 214 C 472 170, 456 122, 424 84 Z" fill="#17449e" opacity="0.7" />
+    <path d="M 94 466 C 42 414, 18 352, 24 294 L 82 320 C 78 364, 96 410, 134 446 Z" fill="#0d2b6b" />
+
+    <g stroke="#ffffff" stroke-width="2.2" fill="none" opacity="0.22" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(234, 22)">
+        <polygon points="22,8 44,16 22,24 0,16" />
+        <path d="M 8 19 V 29 C 8 33, 36 33, 36 29 V 19" />
+      </g>
+      <g transform="translate(234, 454)">
+        <polygon points="22,8 44,16 22,24 0,16" />
+        <path d="M 8 19 V 29 C 8 33, 36 33, 36 29 V 19" />
+      </g>
+      <g transform="translate(26, 236)">
+        <rect x="4" y="6" width="24" height="32" rx="3" />
+        <rect x="10" y="2" width="12" height="6" rx="2" />
+        <line x1="9" y1="17" x2="23" y2="17" />
+        <line x1="9" y1="24" x2="23" y2="24" />
+      </g>
+      <g transform="translate(454, 236)">
+        <rect x="4" y="6" width="24" height="32" rx="3" />
+        <rect x="10" y="2" width="12" height="6" rx="2" />
+        <line x1="9" y1="17" x2="23" y2="17" />
+        <line x1="9" y1="24" x2="23" y2="24" />
+      </g>
+      <g transform="translate(88, 72)">
+        <circle cx="16" cy="16" r="6" />
+        <circle cx="16" cy="16" r="13" stroke-dasharray="5 4" />
+      </g>
+      <g transform="translate(388, 396)">
+        <circle cx="16" cy="16" r="6" />
+        <circle cx="16" cy="16" r="13" stroke-dasharray="5 4" />
+      </g>
+    </g>
+
+    <circle cx="256" cy="256" r="224" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.4" />
+  </g>
+
+  <circle cx="256" cy="256" r="192" fill="url(#innerGrad)" filter="url(#softShadow)" />
+  <circle cx="256" cy="256" r="192" fill="none" stroke="#ffae42" stroke-width="2" opacity="0.45" />
+
+  <text
+    x="256"
+    y="314"
+    text-anchor="middle"
+    font-family="Arial Black, Montserrat, Poppins, system-ui, sans-serif"
+    font-weight="900"
+    font-size="182"
+    letter-spacing="-6"
+    fill="#ffffff"
+    filter="url(#softShadow)">EE</text>
+</svg>
