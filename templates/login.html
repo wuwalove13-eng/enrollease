@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Sign In — EnrollEase</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='5') }}" />
 </head>
 <body class="auth-body page-fade">
   <div class="auth-bg-orbs" aria-hidden="true">
@@ -17,7 +17,7 @@
     <div class="splash-content">
       <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="splash-logo-img" />
       <h1 class="splash-title">EnrollEase</h1>
-      <p class="splash-sub">CMDI Student Enrollment &amp; Registrar Queue System</p>
+      <p class="splash-sub">CMDI Online Enrollment &amp; Express Claim System</p>
       <div class="splash-loader">
         <div class="splash-loader-bar"></div>
       </div>
@@ -29,7 +29,7 @@
       <img src="{{ url_for('static', filename='ee-logo.svg') }}" alt="EnrollEase Logo" class="brand-logo-img auth-logo-img" />
       <div>
         <h1>EnrollEase</h1>
-        <p>CMDI Student Enrollment &amp; Registrar Queue System</p>
+        <p>CMDI Online Pre-Enrollment • Mon–Sat, 8:00 AM – 5:00 PM</p>
       </div>
     </div>
 
@@ -61,17 +61,12 @@
           <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">Sign In</button>
         </form>
 
-        <!-- 1-TAP DEMO ACCOUNTS FOR FAST TESTING -->
+        <!-- 1-TAP STUDENT DEMO ACCOUNT FOR QUICK TESTING -->
         <div class="demo-account-box">
-          <div style="font-weight: 700; margin-bottom: 6px;">⚡ Quick Demo Accounts (1-Tap Test)</div>
-          <div class="demo-btn-grid">
-            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="student">👨‍🎓 Student</button>
-            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="registrar">📋 Registrar</button>
-            <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="admin">🛡️ Admin</button>
-          </div>
-          <small style="display:block; margin-top:6px; color: var(--muted);">
-            student@enrollease.edu / registrar@enrollease.edu / admin@enrollease.edu
-          </small>
+          <div style="font-weight: 700; margin-bottom: 6px;">Quick Student Demo Account</div>
+          <button type="button" class="btn btn-outline btn-sm js-demo-login" data-role="student" style="width: 100%;">
+            Continue as Demo Student (student@enrollease.edu)
+          </button>
         </div>
 
         <div class="auth-divider"><span>OR</span></div>
@@ -90,7 +85,7 @@
       <!-- 2. SIGN UP -->
       <form id="signup-form" class="form-stack auth-panel" novalidate>
         <div class="demo-account-box">
-          Create a student account to auto-fill your details and track your queue faster. <strong>Student ID is optional.</strong>
+          Create a student account to pre-enroll online and receive your campus schedule &amp; Claim Code. <strong>Student ID is optional.</strong>
         </div>
 
         <div class="form-group">
@@ -126,7 +121,7 @@
         <label class="consent-check">
           <input type="checkbox" id="signup-consent" required />
           <span>
-            I agree to the <a href="/privacy" target="_blank">Privacy Policy</a> (RA 10173) and consent to the processing of my queue information.
+            I agree to the <a href="/privacy" target="_blank">Privacy Policy</a> (RA 10173) and consent to the processing of my enrollment information.
           </span>
         </label>
 
@@ -142,6 +137,52 @@
       <a href="/about">About EnrollEase</a>
       <span>•</span>
       <a href="/privacy">Privacy Policy</a>
+      <span>•</span>
+      <button type="button" id="open-login-staff-btn" class="footer-staff-link auth-staff-link">Staff / Admin</button>
+    </div>
+  </div>
+
+  <!-- RESTRICTED STAFF / ADMIN PIN MODAL -->
+  <div id="login-staff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-staff-title">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-header">
+        <div>
+          <h2 id="login-staff-title">Restricted Staff &amp; Admin Portal</h2>
+          <p class="subtext">PIN authentication required</p>
+        </div>
+        <button type="button" id="close-login-staff-btn" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="restricted-warning-box">
+          <strong>RESTRICTED ACCESS:</strong> For authorized CMDI Administrator and Registrar Personnel only. Unauthorized access attempts are strictly prohibited.
+        </div>
+
+        <div id="login-staff-error" class="auth-alert hidden mt-12"></div>
+
+        <form id="login-staff-form" class="form-stack mt-12" novalidate>
+          <div class="form-group">
+            <label for="login-staff-pin">Authorized PIN Code *</label>
+            <div class="inline-form" style="margin-top: 0;">
+              <input type="password" id="login-staff-pin" placeholder="Enter PIN code" autocomplete="off" />
+              <button type="button" id="toggle-login-pin-btn" class="btn btn-secondary">Show</button>
+            </div>
+          </div>
+
+          <div class="auth-divider"><span>OR SIGN IN WITH STAFF ACCOUNT</span></div>
+
+          <div class="form-group">
+            <label for="login-staff-email">Staff / Admin Email</label>
+            <input type="email" id="login-staff-email" placeholder="e.g., admin@enrollease.edu" />
+          </div>
+
+          <div class="form-group">
+            <label for="login-staff-password">Password</label>
+            <input type="password" id="login-staff-password" placeholder="Enter password" />
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg">Verify PIN &amp; Sign In</button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -197,7 +238,7 @@
           const res = await fetch("/auth/demo-login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ role: btn.dataset.role }),
+            body: JSON.stringify({ role: "student" }),
           });
           const data = await res.json();
           if (!res.ok) {
@@ -211,6 +252,76 @@
           btn.disabled = false;
         }
       });
+    });
+
+    // Restricted Staff Modal Logic
+    const staffModal = document.getElementById("login-staff-modal");
+    const openStaffBtn = document.getElementById("open-login-staff-btn");
+    const closeStaffBtn = document.getElementById("close-login-staff-btn");
+    const togglePinBtn = document.getElementById("toggle-login-pin-btn");
+    const pinInput = document.getElementById("login-staff-pin");
+    const staffErrBox = document.getElementById("login-staff-error");
+
+    function closeStaffModal() {
+      if (staffModal) {
+        staffModal.classList.add("hidden");
+        staffModal.style.display = "none";
+      }
+    }
+    if (openStaffBtn && staffModal) {
+      openStaffBtn.addEventListener("click", () => {
+        if (staffErrBox) { staffErrBox.textContent = ""; staffErrBox.classList.add("hidden"); }
+        staffModal.classList.remove("hidden");
+        staffModal.style.display = "flex";
+        if (pinInput) pinInput.focus();
+      });
+    }
+    if (closeStaffBtn) closeStaffBtn.addEventListener("click", closeStaffModal);
+    if (staffModal) {
+      staffModal.addEventListener("click", (e) => {
+        if (e.target === staffModal) closeStaffModal();
+      });
+    }
+    if (togglePinBtn && pinInput) {
+      togglePinBtn.addEventListener("click", () => {
+        const hidden = pinInput.type === "password";
+        pinInput.type = hidden ? "text" : "password";
+        togglePinBtn.textContent = hidden ? "Hide" : "Show";
+      });
+    }
+
+    document.getElementById("login-staff-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      staffErrBox.textContent = "";
+      staffErrBox.classList.add("hidden");
+
+      const accessCode = document.getElementById("login-staff-pin").value.trim();
+      const email = document.getElementById("login-staff-email").value.trim();
+      const password = document.getElementById("login-staff-password").value;
+
+      if (!accessCode && (!email || !password)) {
+        staffErrBox.textContent = "Please enter the authorized PIN code or staff email and password.";
+        staffErrBox.classList.remove("hidden");
+        return;
+      }
+
+      try {
+        const res = await fetch("/auth/staff-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_code: accessCode, email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          staffErrBox.textContent = data.error || "Authentication failed.";
+          staffErrBox.classList.remove("hidden");
+          return;
+        }
+        navigateWithFade(data.redirect || "/");
+      } catch {
+        staffErrBox.textContent = "Network error while verifying credentials.";
+        staffErrBox.classList.remove("hidden");
+      }
     });
 
     function setFieldError(inputId, errId, msg) {
@@ -239,7 +350,7 @@
     function isValidStudentId(val) {
       const s = val.trim();
       if (!s) return "";
-      if (s.length < 4 || s.length > 20) return "Student ID must be 4–20 characters (e.g., 2025-00410).";
+      if (s.length < 4 || s.length > 20) return "Student ID must be 4-20 characters (e.g., 2025-00410).";
       if (!/^[A-Za-z0-9-]+$/.test(s)) return "Only letters, numbers, and hyphens (-) are allowed.";
       if ((s.match(/\d/g) || []).length < 4) return "Student ID must contain at least 4 digits (e.g., 2025-00410).";
       return "";
