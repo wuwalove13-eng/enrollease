@@ -1349,3 +1349,126 @@ input:focus, select:focus, textarea:focus {
   .ticket-card { border: 2px solid #000; box-shadow: none; }
 }
 }
+/* ======================================================================= */
+/* RESPONSIVE FIX: CP + TABLET / IPAD (PORTRAIT & LANDSCAPE) + PC          */
+/* ======================================================================= */
+html {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+body.auth-body {
+  background: linear-gradient(135deg, #061647 0%, #0a2472 52%, #1239a6 100%);
+  width: 100%;
+  min-height: 100dvh;
+}
+
+.topbar,
+.nav-tabs,
+.footer {
+  width: 100%;
+  max-width: 100%;
+}
+
+.container {
+  width: 100%;
+  max-width: 1240px;
+  min-width: 0;
+}
+
+.main-content,
+.tab-panel,
+.card,
+.grid-2 > *,
+.info-kv,
+.ticket-card,
+.enrollment-panel,
+.express-result-card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ticket-barcode {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ticket-barcode svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.info-kv strong,
+.info-kv code,
+.ticket-details div,
+.subtext,
+.notif-item {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.inline-form {
+  flex-wrap: wrap;
+}
+.inline-form input {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.filter-bar input,
+.filter-bar select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Tablet / iPad Portrait & Landscape (769px - 1180px) */
+@media (min-width: 769px) and (max-width: 1180px) {
+  .container {
+    max-width: 100%;
+    padding: 0 20px;
+  }
+  .stats-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .filter-bar select {
+    flex: 1 1 165px;
+    min-width: 0;
+  }
+}
+
+/* Tablet Portrait & Small Windows (<= 960px) */
+@media (max-width: 960px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Phone / CP (<= 768px) */
+@media (max-width: 768px) {
+  .stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-bar input,
+  .filter-bar select {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
