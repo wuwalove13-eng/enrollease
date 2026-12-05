@@ -1,8 +1,8 @@
 """
 app.py
 Flask Application Logic & REST API for EnrollEase:
-Online Pre-Enrollment, Cashier Initial Payment (Max P500), Mon-Sat Scheduling,
-Zero-Typing Auto-Generated English Gmail Alerts, and Express Code Verification.
+Strict Live Work Mode (0 NPCs) vs Demo Sandbox (200 NPCs), Staff-Only Directory,
+Cashier Initial Payment (Max P500), Mon-Sat Scheduling, and Auto-Generated English Gmail Alerts.
 """
 
 import csv
@@ -30,7 +30,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from database import (
     PICKUP_DAYS,
     PICKUP_TIME_SLOTS,
-    clear_all_transactions,
+    clear_transactions_by_mode,
     create_user,
     default_catchup_deadline,
     delete_user_by_id,
@@ -135,7 +135,6 @@ VALID_STATUSES = {
 VALID_ROLES = {"student", "registrar", "admin"}
 MAX_INITIAL_PAYMENT = 500.0
 
-# Keep admin@123 and registrar@123 unchanged as requested
 STAFF_ACCESS_CODES = {
     os.environ.get("ADMIN_ACCESS_CODE", "admin@123"): "admin@enrollease.edu",
     os.environ.get("REGISTRAR_ACCESS_CODE", "registrar@123"): "registrar@enrollease.edu",
@@ -149,6 +148,15 @@ hash_by_ref = HashTable(initial_capacity=64)
 hash_by_queue = HashTable(initial_capacity=64)
 hash_by_student = HashTable(initial_capacity=64)
 scheduler = PriorityScheduler(priority_heap, fifo_queue, hash_by_ref)
+
+
+def _is_demo_session(user: Optional[Dict[str, Any]] = None) -> bool:
+    u = user or session.get("user") or {}
+    if u.get("is_demo"):
+        return True
+    if u.get("role") in ("registrar", "admin"):
+        return bool(session.get("demo_mode", False))
+    return False
 
 
 # ==============================================================================
@@ -350,10 +358,6 @@ def _compose_auto_english_email(
     pickup_items: str,
     extra_remarks: str = "",
 ) -> Tuple[str, str, List[str], str, str]:
-    """
-    Zero-typing automatic English message composer for Registrar & Admin staff.
-    Returns (subject, headline, body_lines, badge_text, badge_color).
-    """
     code = record["queue_number"]
     ref = record["reference_number"]
     name = record["student_name"]
@@ -390,7 +394,6 @@ def _compose_auto_english_email(
             lines.append(f"Additional Registrar Note: {extra_remarks}")
         return subject, headline, lines, f"Ready: {pickup_day}", "#059669"
 
-    # Needs Follow-Up (auto-generated missing items + Cashier notice + deadline)
     subject = f"[EnrollEase] Action Required: Remaining Requirements ({code})"
     headline = "Missing Requirements / Cashier Follow-Up Required"
     deadline_txt = catchup_deadline or default_catchup_deadline()
@@ -464,7 +467,7 @@ def rebuild_dsa_from_db() -> None:
 
 
 def initialize_system() -> None:
-    """Initialize SQLite tables, default accounts, and 200 demo NPCs if empty."""
+    """Initialize SQLite tables, default accounts, and 200 demo NPCs in Demo Sandbox only."""
     init_db()
     seed_default_accounts()
     seed_demo_transactions(force=False, count=200)
@@ -472,9 +475,13 @@ def initialize_system() -> None:
         rebuild_dsa_from_db()
 
 
-def _set_user_session(user: Dict[str, Any]) -> None:
+def _set_user_session(user: Dict[str, Any], demo_mode: Optional[bool] = None) -> None:
     session.pop("guest", None)
     update_user_last_login(user["id"])
+    is_demo_user = bool(user.get("is_demo"))
+    if demo_mode is None:
+        demo_mode = is_demo_user
+    session["demo_mode"] = bool(demo_mode)
     session["user"] = {
         "id": user["id"],
         "full_name": user["full_name"],
@@ -482,6 +489,7 @@ def _set_user_session(user: Dict[str, Any]) -> None:
         "student_id": user.get("student_id", ""),
         "role": user["role"],
         "auth_provider": user.get("auth_provider", "local"),
+        "is_demo": is_demo_user,
     }
 
 
@@ -531,11 +539,12 @@ def _pick_least_loaded_schedule(all_recs: List[Dict[str, Any]]) -> Tuple[str, st
     return chosen_day, chosen_date, chosen_time
 
 
-def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
+def _find_user_enrollment(user_id: int, demo_mode: bool) -> Optional[Dict[str, Any]]:
     matches = [
         r
         for r in hash_by_ref.values()
         if r.get("user_id") == user_id
+        and bool(r.get("is_demo")) == demo_mode
         and r.get("transaction_type") == "Enrollment Assistance"
         and r.get("status") != "Cancelled"
     ]
@@ -543,17 +552,6 @@ def _find_user_enrollment(user_id: int) -> Optional[Dict[str, Any]]:
         return None
     matches.sort(key=lambda r: r["arrival_seq"], reverse=True)
     return matches[0]
-
-
-def _mask_student_name(full_name: str) -> str:
-    parts = [p for p in str(full_name or "").strip().split() if p]
-    if not parts:
-        return "Student"
-    masked = []
-    for p in parts:
-        clean = p.strip(",")
-        masked.append(clean if len(clean) <= 1 else clean[0] + "*" * min(3, len(clean) - 1))
-    return " ".join(masked)
 
 
 # ==============================================================================
@@ -589,13 +587,14 @@ def auth_login():
     if not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Invalid email or password."}), 401
 
-    _set_user_session(user)
+    # Real logins start in pure Live Work Mode (demo_mode=False) unless user itself is a demo user
+    _set_user_session(user, demo_mode=bool(user.get("is_demo")))
     return jsonify({"message": "Signed in successfully!", "redirect": url_for("home")})
 
 
 @app.route("/auth/demo-login", methods=["POST"])
 def auth_demo_login():
-    """Demo login for testing: Student is open for testing; Admin/Registrar requires PIN via /auth/staff-login."""
+    """Demo Student Account Sign-In (isolated Demo Sandbox)."""
     data = request.get_json(silent=True) or {}
     role = str(data.get("role", "student")).strip().lower()
     if role != "student":
@@ -608,8 +607,8 @@ def auth_demo_login():
     if user is None:
         return jsonify({"error": "Demo student account unavailable."}), 404
 
-    _set_user_session(user)
-    return jsonify({"message": "Signed in as Demo Student!", "redirect": url_for("home")})
+    _set_user_session(user, demo_mode=True)
+    return jsonify({"message": "Signed in to Demo Sandbox as Demo Student!", "redirect": url_for("home")})
 
 
 @app.route("/auth/staff-login", methods=["POST"])
@@ -626,7 +625,8 @@ def auth_staff_login():
         user = get_user_by_email(mapped_email)
         if user is None or user.get("role") not in ("registrar", "admin"):
             return jsonify({"error": "Staff account not found."}), 404
-        _set_user_session(user)
+        # Always start staff in clean Live Work Mode (0 NPCs) until they toggle Demo Sandbox
+        _set_user_session(user, demo_mode=False)
         return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
 
     if not email or not password:
@@ -639,7 +639,7 @@ def auth_staff_login():
     if user.get("role") not in ("registrar", "admin"):
         return jsonify({"error": "Only Registrar Staff or Administrator accounts can sign in here."}), 403
 
-    _set_user_session(user)
+    _set_user_session(user, demo_mode=False)
     return jsonify({"message": f"Welcome, {user['full_name']}!", "redirect": url_for("home")})
 
 
@@ -673,8 +673,9 @@ def auth_signup():
         password_hash=generate_password_hash(password),
         role="student",
         auth_provider="local",
+        is_demo=False,
     )
-    _set_user_session(user)
+    _set_user_session(user, demo_mode=False)
     return jsonify({"message": "Student account created!", "redirect": url_for("home")}), 201
 
 
@@ -722,9 +723,11 @@ def auth_google_callback():
                 role="student",
                 auth_provider="google",
                 google_sub=google_sub,
+                is_demo=False,
             )
 
-    _set_user_session(user)
+    # Real Google users ALWAYS use pure Live Work Mode (demo_mode=False)
+    _set_user_session(user, demo_mode=False)
     return redirect(url_for("home"))
 
 
@@ -735,7 +738,7 @@ def logout():
 
 
 # ==============================================================================
-# PRE-ENROLLMENT, CLAIM PASS & SORTED DIRECTORY ROUTES
+# PRE-ENROLLMENT, CLAIM PASS & STAFF-ONLY DIRECTORY ROUTES
 # ==============================================================================
 def _create_new_request(
     student_id: str,
@@ -753,6 +756,7 @@ def _create_new_request(
     payment_status: str = "Unpaid (Pay at School Cashier)",
     amount_paid: float = 0.0,
     or_number: str = "",
+    is_demo: bool = False,
 ) -> Dict[str, Any]:
     seq = get_next_arrival_seq()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -769,8 +773,8 @@ def _create_new_request(
     m_docs = [str(x) for x in (missing_docs or []) if str(x).strip()]
     v_docs = [str(x) for x in (verified_docs or []) if str(x).strip()]
 
-    all_recs = hash_by_ref.values()
-    pickup_day, pickup_date, pickup_time = _pick_least_loaded_schedule(all_recs)
+    mode_recs = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == bool(is_demo)]
+    pickup_day, pickup_date, pickup_time = _pick_least_loaded_schedule(mode_recs)
     pickup_items = (
         "Certificate of Registration (COR) & Validated School ID"
         if transaction_type == "Enrollment Assistance"
@@ -825,6 +829,7 @@ def _create_new_request(
         "catchup_deadline": catchup_deadline,
         "pickup_items": pickup_items,
         "pickup_claimed": False,
+        "is_demo": bool(is_demo),
         "created_at": now_str,
         "updated_at": now_str,
     }
@@ -837,10 +842,12 @@ def _create_new_request(
 @app.route("/")
 @login_required
 def home() -> str:
+    demo_mode = _is_demo_session(session["user"])
     return render_template(
         "index.html",
         service_types=VALID_SERVICE_TYPES,
         user=session["user"],
+        demo_mode=demo_mode,
     )
 
 
@@ -860,17 +867,14 @@ def _extract_year_level(notes_val: str, program_val: str) -> str:
 
 
 @app.route("/api/sorted-students", methods=["GET"])
-@login_required
+@staff_required
 def api_sorted_students():
-    """Returns students sorted by Level, Program, Complete/Not Complete, and Year/Grade Level via Merge Sort."""
+    """Staff/Admin ONLY: Returns students sorted by Level, Program, Complete/Not Complete, and Year Level."""
     level_filter = request.args.get("level", "ALL").strip()
     program_filter = request.args.get("program", "ALL").strip()
     search_q = request.args.get("q", "").strip().lower()
     sort_order = request.args.get("order", "asc").strip().lower()
-
-    current_user = session["user"]
-    is_staff = current_user.get("role") in ("registrar", "admin")
-    viewer_id = current_user.get("id")
+    demo_mode = _is_demo_session(session["user"])
 
     level_rank = {"College": 1, "SHS": 2, "JHS": 3, "TESDA": 4, "Other Services": 5}
     year_rank = {
@@ -889,7 +893,7 @@ def api_sorted_students():
     }
 
     with state_lock:
-        all_records = list(hash_by_ref.values())
+        all_records = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == demo_mode]
 
     enriched: List[Dict[str, Any]] = []
     available_programs: Dict[str, List[str]] = {}
@@ -907,11 +911,8 @@ def api_sorted_students():
         if program_filter != "ALL" and prog.lower() != program_filter.lower():
             continue
 
-        is_mine = rec.get("user_id") == viewer_id
-        display_name = rec["student_name"] if (is_staff or is_mine) else _mask_student_name(rec["student_name"])
-
         if search_q:
-            hay = f"{display_name} {rec['student_id']} {rec['queue_number']} {prog} {lvl} {yr_lvl} {rec['status']} {rec.get('pickup_day', '')}".lower()
+            hay = f"{rec['student_name']} {rec['student_id']} {rec['queue_number']} {prog} {lvl} {yr_lvl} {rec['status']} {rec.get('pickup_day', '')}".lower()
             if search_q not in hay:
                 continue
 
@@ -920,8 +921,8 @@ def api_sorted_students():
             {
                 "queue_number": rec["queue_number"],
                 "reference_number": rec["reference_number"],
-                "student_id": rec["student_id"] if (is_staff or is_mine) else "•••",
-                "student_name": display_name,
+                "student_id": rec["student_id"],
+                "student_name": rec["student_name"],
                 "education_level": lvl,
                 "program": prog,
                 "year_level": yr_lvl,
@@ -929,11 +930,10 @@ def api_sorted_students():
                 "transaction_type": rec["transaction_type"],
                 "priority_level": rec["priority_level"],
                 "status": rec["status"],
-                "pickup_day": rec.get("pickup_day", "") if (is_staff or is_mine) else "",
-                "pickup_date": rec.get("pickup_date", "") if (is_staff or is_mine) else "",
-                "pickup_time": rec.get("pickup_time", "") if (is_staff or is_mine) else "",
+                "pickup_day": rec.get("pickup_day", ""),
+                "pickup_date": rec.get("pickup_date", ""),
+                "pickup_time": rec.get("pickup_time", ""),
                 "pickup_claimed": bool(rec.get("pickup_claimed")),
-                "is_mine": is_mine,
             }
         )
 
@@ -967,7 +967,8 @@ def api_sorted_students():
             "students": sorted_list,
             "grouped": grouped,
             "programs_by_level": available_programs,
-            "is_staff": is_staff,
+            "is_staff": True,
+            "demo_mode": demo_mode,
         }
     )
 
@@ -1000,6 +1001,7 @@ def api_get_state():
     reverse = order.lower() == "desc"
     current_user = session["user"]
     is_staff = current_user.get("role") in ("registrar", "admin")
+    demo_mode = _is_demo_session(current_user)
 
     try:
         tx_limit = max(1, min(int(request.args.get("limit", 500)), 2000))
@@ -1007,26 +1009,18 @@ def api_get_state():
         tx_limit = 500
 
     with state_lock:
-        all_records = hash_by_ref.values()
-        priority_waiting = [rec for rec in priority_heap.to_ordered_list() if rec["status"] == "Waiting"]
-        fifo_waiting = [rec for rec in fifo_queue.to_list() if rec["status"] == "Waiting"]
+        all_records = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == demo_mode]
+        priority_waiting = [
+            rec for rec in priority_heap.to_ordered_list()
+            if rec["status"] == "Waiting" and bool(rec.get("is_demo")) == demo_mode
+        ]
+        fifo_waiting = [
+            rec for rec in fifo_queue.to_list()
+            if rec["status"] == "Waiting" and bool(rec.get("is_demo")) == demo_mode
+        ]
 
-        counts = {
-            "total": len(all_records),
-            "waiting": 0,
-            "followup": 0,
-            "completed": 0,
-            "cancelled": 0,
-            "claimed": 0,
-        }
-        triage_counts = {
-            "all": len(all_records),
-            "waiting": 0,
-            "needs_followup": 0,
-            "unpaid_cashier": 0,
-            "ready_pickup": 0,
-            "claimed": 0,
-        }
+        counts = {"total": len(all_records), "waiting": 0, "followup": 0, "completed": 0, "cancelled": 0, "claimed": 0}
+        triage_counts = {"all": len(all_records), "waiting": 0, "needs_followup": 0, "unpaid_cashier": 0, "ready_pickup": 0, "claimed": 0}
         pickup_day_counts = {d: {"total": 0, "pending": 0, "claimed": 0} for d in PICKUP_DAYS}
         by_type: Dict[str, int] = {stype: 0 for stype in VALID_SERVICE_TYPES}
 
@@ -1094,9 +1088,9 @@ def api_get_state():
         dsa_metrics = {
             "fifo_size": len(fifo_waiting),
             "heap_size": len(priority_waiting),
-            "hash_entries": hash_by_ref.size(),
+            "hash_entries": len(all_records),
             "hash_capacity": hash_by_ref.capacity,
-            "hash_load_factor": hash_by_ref.load_factor(),
+            "hash_load_factor": round(len(all_records) / hash_by_ref.capacity, 3),
             "bucket_snapshot": hash_by_ref.bucket_snapshot(limit=10),
         }
 
@@ -1104,7 +1098,7 @@ def api_get_state():
         has_locked_enrollment = False
         my_notifications: List[Dict[str, Any]] = []
         if current_user.get("role") == "student":
-            found_enr = _find_user_enrollment(current_user["id"])
+            found_enr = _find_user_enrollment(current_user["id"], demo_mode)
             if found_enr is not None:
                 has_locked_enrollment = True
                 my_enrollment = dict(found_enr)
@@ -1129,15 +1123,16 @@ def api_get_state():
 
     return jsonify(
         {
+            "demo_mode": demo_mode,
             "priority_waiting": prio_payload,
             "fifo_waiting": fifo_payload,
             "transactions": transactions_payload,
             "total_matching_transactions": len(sorted_records) if is_staff else len(transactions_payload),
-            "stats": counts,
-            "triage_counts": triage_counts,
-            "pickup_day_counts": pickup_day_counts,
-            "by_type": by_type,
-            "service_breakdown": by_type,
+            "stats": counts if is_staff else {},
+            "triage_counts": triage_counts if is_staff else {},
+            "pickup_day_counts": pickup_day_counts if is_staff else {},
+            "by_type": by_type if is_staff else {},
+            "service_breakdown": by_type if is_staff else {},
             "dsa_metrics": dsa_metrics_payload,
             "my_enrollment": my_enrollment,
             "has_locked_enrollment": has_locked_enrollment,
@@ -1151,6 +1146,8 @@ def api_get_state():
 def api_create_request():
     data = request.get_json(silent=True) or {}
     current_user = session["user"]
+    demo_mode = _is_demo_session(current_user)
+
     student_id = str(data.get("student_id", "")).strip()
     student_name = str(data.get("student_name", "")).strip()
     transaction_type = str(data.get("transaction_type", "")).strip()
@@ -1203,7 +1200,7 @@ def api_create_request():
 
     with state_lock:
         if transaction_type == "Enrollment Assistance" and current_user.get("role") == "student":
-            existing_enr = _find_user_enrollment(current_user["id"])
+            existing_enr = _find_user_enrollment(current_user["id"], demo_mode)
             if existing_enr is not None:
                 return jsonify(
                     {
@@ -1230,6 +1227,7 @@ def api_create_request():
             payment_status=payment_status,
             amount_paid=amount_paid,
             or_number=or_number,
+            is_demo=demo_mode,
         )
 
     body_lines = [
@@ -1349,12 +1347,12 @@ def api_verify_request(reference_number: str):
 
         old_status = record["status"]
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        all_recs = hash_by_ref.values()
+        mode_recs = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == bool(record.get("is_demo"))]
         scholarship_type = record.get("scholarship_type", "Not Scholar")
         is_full_scholar = scholarship_type == "Full Scholar / DepEd Voucher"
 
         if not pickup_day:
-            pickup_day = record.get("pickup_day") or _pick_least_loaded_schedule(all_recs)[0]
+            pickup_day = record.get("pickup_day") or _pick_least_loaded_schedule(mode_recs)[0]
         pickup_date = next_date_for_weekday(pickup_day, min_days_ahead=1)
         if not pickup_time or pickup_time not in VALID_PICKUP_TIMES:
             pickup_time = record.get("pickup_time") or PICKUP_TIME_SLOTS[0]
@@ -1385,7 +1383,6 @@ def api_verify_request(reference_number: str):
             new_status = "Needs Follow-Up"
             catchup_deadline = catchup_deadline or default_catchup_deadline()
 
-        # Compose 100% English automatic summary & Gmail message (no typing needed!)
         subject, headline, body_lines, badge_text, badge_color = _compose_auto_english_email(
             record={**record, "or_number": or_number},
             action=action if action != "waiting" else "follow_up",
@@ -1505,9 +1502,9 @@ def api_update_status(reference_number: str):
         record["updated_at"] = now_str
 
         if new_status == "Completed":
-            all_recs = hash_by_ref.values()
+            mode_recs = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == bool(record.get("is_demo"))]
             if not record.get("pickup_day"):
-                p_day, p_date, p_time = _pick_least_loaded_schedule(all_recs)
+                p_day, p_date, p_time = _pick_least_loaded_schedule(mode_recs)
                 record["pickup_day"] = p_day
                 record["pickup_date"] = p_date
                 record["pickup_time"] = p_time
@@ -1621,16 +1618,16 @@ def api_toggle_pickup_claimed(reference_number: str):
 @app.route("/api/requests/batch-schedule", methods=["POST"])
 @staff_required
 def api_batch_schedule():
-    """Distributes unscheduled active records evenly across Monday-Saturday (8:00 AM - 5:00 PM)."""
     data = request.get_json(silent=True) or {}
     forced_day = str(data.get("pickup_day", "")).strip()
     forced_time = str(data.get("pickup_time", PICKUP_TIME_SLOTS[0])).strip() or PICKUP_TIME_SLOTS[0]
+    demo_mode = _is_demo_session(session["user"])
 
     if forced_day and forced_day not in VALID_PICKUP_DAYS:
         return jsonify({"error": "Invalid campus day (must be Monday to Saturday)."}), 400
 
     with state_lock:
-        all_recs = hash_by_ref.values()
+        all_recs = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == demo_mode]
         day_loads = {
             d: sum(1 for r in all_recs if r.get("pickup_day") == d and not r.get("pickup_claimed") and r["status"] != "Cancelled")
             for d in PICKUP_DAYS
@@ -1683,26 +1680,27 @@ def api_search():
 
     current_user = session["user"]
     is_staff = current_user.get("role") in ("registrar", "admin")
+    demo_mode = _is_demo_session(current_user)
     viewer_id = current_user.get("id")
 
     with state_lock:
         start = time.perf_counter()
         results: List[Dict[str, Any]] = []
+        mode_records = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == demo_mode]
 
         if method == "binary":
-            all_records = hash_by_ref.values()
             if query.startswith("Q-"):
-                sorted_recs = merge_sort(all_records, key_func=lambda r: r["queue_number"])
+                sorted_recs = merge_sort(mode_records, key_func=lambda r: r["queue_number"])
                 found = binary_search(sorted_recs, query, key_func=lambda r: r["queue_number"])
                 if found:
                     results = [found]
             elif query.startswith("REF-"):
-                sorted_recs = merge_sort(all_records, key_func=lambda r: r["reference_number"])
+                sorted_recs = merge_sort(mode_records, key_func=lambda r: r["reference_number"])
                 found = binary_search(sorted_recs, query, key_func=lambda r: r["reference_number"])
                 if found:
                     results = [found]
             else:
-                sorted_recs = merge_sort(all_records, key_func=lambda r: r["student_id"])
+                sorted_recs = merge_sort(mode_records, key_func=lambda r: r["student_id"])
                 found = binary_search(sorted_recs, query, key_func=lambda r: r["student_id"])
                 if found:
                     results = [r for r in sorted_recs if r["student_id"] == query]
@@ -1716,16 +1714,16 @@ def api_search():
         else:
             if query.startswith("REF-"):
                 found = hash_by_ref.get(query)
-                if found:
+                if found and bool(found.get("is_demo")) == demo_mode:
                     results = [found]
             elif query.startswith("Q-"):
                 found = hash_by_queue.get(query)
-                if found:
+                if found and bool(found.get("is_demo")) == demo_mode:
                     results = [found]
             else:
                 found_list = hash_by_student.get(query)
                 if found_list:
-                    results = list(found_list)
+                    results = [r for r in found_list if bool(r.get("is_demo")) == demo_mode]
 
             elapsed_ms = (time.perf_counter() - start) * 1000
             algo_info = {
@@ -1738,20 +1736,6 @@ def api_search():
         for rec in results:
             if is_staff or rec.get("user_id") == viewer_id:
                 enriched_results.append(dict(rec))
-            else:
-                if not (query.startswith("Q-") or query.startswith("REF-")):
-                    continue
-                enriched_results.append(
-                    {
-                        "queue_number": rec["queue_number"],
-                        "reference_number": rec["reference_number"],
-                        "transaction_type": rec["transaction_type"],
-                        "status": rec["status"],
-                        "pickup_day": rec.get("pickup_day", ""),
-                        "pickup_date": rec.get("pickup_date", ""),
-                        "pickup_time": rec.get("pickup_time", ""),
-                    }
-                )
 
     return jsonify({"query": query, "results": enriched_results, "meta": algo_info})
 
@@ -1759,8 +1743,10 @@ def api_search():
 @app.route("/api/export/csv", methods=["GET"])
 @staff_required
 def api_export_csv():
+    demo_mode = _is_demo_session(session["user"])
     with state_lock:
-        records = merge_sort(hash_by_ref.values(), key_func=lambda r: r["arrival_seq"], reverse=False)
+        mode_recs = [r for r in hash_by_ref.values() if bool(r.get("is_demo")) == demo_mode]
+        records = merge_sort(mode_recs, key_func=lambda r: r["arrival_seq"], reverse=False)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -1821,10 +1807,11 @@ def api_export_csv():
             ]
         )
 
+    fname = "enrollease_demo_report.csv" if demo_mode else "enrollease_live_report.csv"
     return Response(
         output.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=enrollease_report.csv"},
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
     )
 
 
@@ -1910,23 +1897,43 @@ def api_run_benchmark():
     return jsonify({"benchmarks": benchmark_results})
 
 
+@app.route("/api/demo/mode", methods=["POST"])
+@staff_required
+def api_toggle_demo_mode():
+    """Allows Staff/Admin to switch cleanly between Live Work Data (0 NPCs) and Demo Sandbox (200 NPCs)."""
+    data = request.get_json(silent=True) or {}
+    enable_demo = bool(data.get("demo_mode", not bool(session.get("demo_mode", False))))
+    session["demo_mode"] = enable_demo
+
+    if enable_demo:
+        with state_lock:
+            seed_demo_transactions(force=False, count=200)
+            rebuild_dsa_from_db()
+        return jsonify({"demo_mode": True, "message": "Switched to Demo Sandbox (200 NPCs)."})
+
+    return jsonify({"demo_mode": False, "message": "Switched to Live Work Mode (Real Students Only)."})
+
+
 @app.route("/api/demo/seed", methods=["POST"])
 @staff_required
 def api_seed_demo():
+    session["demo_mode"] = True
     with state_lock:
         added = seed_demo_transactions(force=True, count=200)
         rebuild_dsa_from_db()
-    return jsonify({"message": f"Loaded {added} Demo NPC student users & enrollment records across College, SHS, JHS, and TESDA!"})
+    return jsonify({"demo_mode": True, "message": f"Loaded {added} Demo NPCs inside Demo Sandbox!"})
 
 
 @app.route("/api/queue/clear", methods=["POST"])
 @app.route("/api/demo/reset", methods=["POST"])
 @admin_required
 def api_clear_queue():
+    demo_mode = _is_demo_session(session["user"])
     with state_lock:
-        clear_all_transactions()
+        clear_transactions_by_mode(is_demo=demo_mode)
         rebuild_dsa_from_db()
-    return jsonify({"message": "All transaction records cleared and reset."})
+    label = "Demo Sandbox" if demo_mode else "Live Work"
+    return jsonify({"message": f"Cleared all {label} records."})
 
 
 # ==============================================================================
@@ -1935,14 +1942,15 @@ def api_clear_queue():
 @app.route("/api/admin/users", methods=["GET"])
 @admin_required
 def api_admin_list_users():
-    users = fetch_all_users()
+    demo_mode = _is_demo_session(session["user"])
+    users = fetch_all_users(include_demo=demo_mode)
     summary = {
         "total": len(users),
         "students": sum(1 for u in users if u["role"] == "student"),
         "staff": sum(1 for u in users if u["role"] in ("registrar", "admin")),
         "google": sum(1 for u in users if u["auth_provider"] == "google"),
     }
-    return jsonify({"users": users, "summary": summary})
+    return jsonify({"users": users, "summary": summary, "demo_mode": demo_mode})
 
 
 @app.route("/api/admin/users", methods=["POST"])
@@ -1973,6 +1981,7 @@ def api_admin_create_user():
         password_hash=generate_password_hash(password),
         role=role,
         auth_provider="local",
+        is_demo=False,
     )
     return jsonify({"message": f"Created {role} account for {user['full_name']}.", "user": user}), 201
 
